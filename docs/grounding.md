@@ -92,3 +92,44 @@ Leituras:
 - O dataset é fácil para modelos grandes: o Sonnet satura em 100%. Para separar melhor os modelos, o próximo passo é um conjunto mais difícil, com ícones sem texto, rótulos duplicados e telas reais de apps.
 - O formato do prompt pesa mais que o tamanho do modelo. Com sua caixa nativa, o LFM3-VL sobe de 74% para 100%. O provider `ollama` usa o prompt de caixa para `lfm3*`; `ECHOFLOW_GROUNDING_PROMPT=point` força o prompt genérico.
 - O LFM3-VL roda 4,5× mais rápido que o Sonnet e sem custo. Ele é o padrão do provider `ollama`.
+
+## Conjunto difícil (grounding-hard)
+
+60 itens determinísticos (seed fixa, Chromium headless, DPR 1), 10 por categoria: `icon-only` (barras de 12–30 ícones sem texto), `duplicate-context` (rótulos repetidos, desambiguados por linha/painel), `small-targets` (alvos de 10–18 px em 1600x1000), `dark-low-contrast` (tema escuro, distratores com cara de desabilitado), `dense` (80+ elementos clicáveis, menus aninhados abertos, rótulos parecidos) e `spatial` (só posição relativa, sem o rótulo). Schema igual ao do dataset fácil mais `category`; o `bbox` é o `getBoundingClientRect` exato. O gerador falha se a instrução não tiver alvo único ou se o alvo estiver coberto/fora da tela.
+
+```
+node scripts/grounding/make-hard-dataset.mjs                      # gera datasets/grounding-hard/ (~1,9 MB)
+node scripts/grounding/eval-hard.mjs --provider claude --model sonnet   # 60 itens, summary.json com byCategory
+node scripts/grounding/eval-hard.mjs --provider ollama --model lfm3-vl --per-category 3   # fumaça: 3 por categoria
+```
+
+`eval-hard.mjs` reaproveita `eval.mjs` (que já aceita `--dataset`) e acrescenta `byCategory: {categoria: {n, hits, accuracy}}` ao `summary.json`. Teste: `node --test e2e/grounding-hard.test.mjs` (usa o provider `mock`).
+
+## Testes mais difíceis (21/11/2026)
+
+Mesmo critério (ponto dentro da caixa), mesma máquina, LFM3 com prompt de caixa nativa.
+
+| Conjunto | Sonnet 5.5 | Haiku 5.5 | **LFM3-VL-2B** | LFM3-Omni-2B |
+| --- | ---: | ---: | ---: | ---: |
+| Sintético fácil (50) | 50/50 | 47/50 | **50/50** | 45/50 |
+| Sintético difícil (60: ícone, duplicado com contexto, alvo 10–18 px, escuro, denso, espacial) | 60/60 | 60/60 | **52/60** | 50/60 |
+| Tela real LibreOffice Calc (40, rótulos da UI Automation; 25 ícones) | 36/40 | 22/40 | **26/40** | 11/40 |
+| Tela real Power BI 2.159, relatório aberto (40; 32 ícones da galeria de visuais) | 26/40 | 19/40 | **8/40** | 6/40 |
+| Latência média por item | 3,0–4,0 s | 4,0–4,5 s | **1,0–1,6 s** | 1,0–1,6 s |
+| Custo (as 4 baterias) | US$ 7,52 | US$ 0,28 | 0 | 0 |
+
+LFM3 por categoria no sintético difícil: escuro 10/10, denso 10/10, duplicado 9/10, ícone 9/10, alvo pequeno 7/10, espacial 7/10.
+
+**Executor ao vivo no desktop real** (`scripts/executor/live-eval.mjs`, fixture `/desktop`, 25 instruções, observador externo registrando o elemento clicado):
+
+| Configuração | Acertos | Cliques errados | Tempo por ação |
+| --- | ---: | ---: | ---: |
+| Só visão, LFM3-VL local | 25/25 | 0 | 2,3 s |
+| Só visão, Haiku | 25/25 | 0 | 4,7 s |
+| Roteador (UIA primeiro, LFM3 de reserva) | 25/25 (todos por UIA) | 0 | 0,49 s |
+
+Leituras:
+- Em UI sintética e na fixture, o LFM3-VL local é suficiente.
+- Em apps reais com ícones sem texto (galeria de visuais do Power BI), ele cai para 8/40, e só o Sonnet passa de 60%. Nesses apps quem resolve é a UI Automation: os nomes dos alvos vêm dela. O roteador usa UIA primeiro, e a visão local fica para apps sem árvore de acessibilidade.
+- Ressalva do dataset real: os rótulos vêm da UI Automation. Na primeira captura do Power BI, com o diálogo inicial aberto, 72 dos 80 alvos existiam na árvore mas não estavam desenhados. Todos os modelos, inclusive o Sonnet, fizeram 0/32 nesses itens. Eles foram descartados por um filtro de visibilidade (variação de cinza > 30 na caixa) e a tela foi recapturada com um relatório aberto. As capturas reais ficam em `artifacts/` (fora do Git).
+- O sintético difícil ainda não separa Sonnet de Haiku (60/60 os dois). A falha concentra-se em telas reais.
