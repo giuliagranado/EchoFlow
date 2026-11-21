@@ -1,4 +1,7 @@
 $ErrorActionPreference = 'Stop'
+if ($env:OS -eq 'Windows_NT') {
+  Add-Type -AssemblyName System.Drawing
+}
 $env:ECHOFLOW_WIN32_LIB_ONLY = '1'
 . (Join-Path $PSScriptRoot '..\scripts\desktop\windows.ps1')
 
