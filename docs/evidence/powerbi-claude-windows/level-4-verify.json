@@ -1,0 +1,30 @@
+{
+  "level": "L4",
+  "pass": true,
+  "fileSizeBytes": 50679,
+  "version": "1.32",
+  "reportFormat": "pbir",
+  "dataModel": {
+    "present": true,
+    "readable": false,
+    "sizeBytes": 39990,
+    "reason": "Binary DataModel (ABF/XPress9) cannot be parsed without a proprietary VertiPaq reader"
+  },
+  "pagesCount": 1,
+  "levels": {
+    "L4": {
+      "level": 4,
+      "name": "L4: DAX Measure Ticket Medio in Card",
+      "pass": true,
+      "details": "Verified Card projecting \"Ticket Medio\" in Report/definition. Note: Binary DataModel (ABF/XPress9) cannot be parsed without a proprietary VertiPaq reader; DAX formula text could not be read directly from binary DataModel.",
+      "evidence": {
+        "cardFound": true,
+        "cardVisualType": "cardVisual",
+        "daxVerifiedInSchema": null,
+        "schemaMeasure": null,
+        "dataModelReadable": false,
+        "dataModelNote": "Binary DataModel (ABF/XPress9) cannot be parsed without a proprietary VertiPaq reader"
+      }
+    }
+  }
+}

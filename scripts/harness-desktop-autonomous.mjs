@@ -15,8 +15,11 @@ import { withAgyEntry, agyConfigPath } from './harness-autonomous.mjs';
 // The fixture page is observed from outside via Playwright; the model only gets screenshots.
 const args = process.argv.slice(2);
 const hi = args.indexOf('--harness');
-const harness = hi >= 0 ? args.splice(hi, 2)[1] : undefined;
-if (!['claude', 'agy'].includes(harness)) throw new Error('Usage: harness-desktop-autonomous.mjs --harness claude|agy [outDir]');
+// --replay task.json: no model; scripts/task.mjs replays a recorded procedure (PDF-28) under the same outer observer.
+const ri = args.indexOf('--replay');
+const replayTask = ri >= 0 ? resolve(args.splice(ri, 2)[1]) : null;
+const harness = replayTask ? 'replay' : hi >= 0 ? args.splice(hi, 2)[1] : undefined;
+if (!replayTask && !['claude', 'agy'].includes(harness)) throw new Error('Usage: harness-desktop-autonomous.mjs --harness claude|agy | --replay task.json [outDir]');
 if (!['win32', 'linux'].includes(process.platform)) throw new Error('Desktop runner supports Windows and Ubuntu only');
 const root = fileURLToPath(new URL('../', import.meta.url));
 const dir = resolve(args[0] ?? `artifacts/${harness}-desktop-autonomous-${Date.now()}`);
@@ -26,7 +29,7 @@ const workDir = resolve(dir, 'workspace'); await mkdir(workDir);
 const auditDir = resolve(dir, 'desktop'); await mkdir(auditDir);
 const observations = [], events = [], downloads = [], downloadErrors = [];
 const report = { timestamp: new Date().toISOString(), platform: process.platform, node: process.version,
-  harness, harnessVersion: null, model: null, autonomousModel: true, desktopInput: true, success: false };
+  harness, harnessVersion: null, model: null, autonomousModel: !replayTask, desktopInput: true, success: false };
 const fixture = createAcceptanceServer();
 let browser, child, timer, output = '', errors = '';
 try {
@@ -75,7 +78,7 @@ try {
   const prompt = `This is a real-desktop EchoFlow acceptance run on ${os}, not a coding task. Use ONLY ${toolRef}. Do not use shell, file tools, built-in browser tools, web search, other MCP servers or subagents. The visible local EchoFlow fixture is already open. Goal: fill its confirmation field with exactly EchoFlow OK, confirm and observe the visible success, download the sample CSV using its visible link, then reset and observe the empty initial state. Finally stop the desktop session. Choose coordinates and actions from the screenshots you receive; no selectors or predetermined coordinates are supplied. ${consent} Use list_monitors and select_monitor only if the fixture is not on the selected screen. Stay within the fixture window; if it is not visible, stop and report honestly. Click the intended field before typing. Do not open other apps/sites or interact with personal desktop content. Summarize only what you observed. The outer harness independently verifies the form, download bytes and reset.`;
   await writeFile(resolve(dir, 'prompt.txt'), prompt);
   const bin = process.env[`ECHOFLOW_${harness.toUpperCase()}_BIN`] ?? harness;
-  report.harnessVersion = execFileSync(bin, ['--version'], { encoding: 'utf8' }).trim();
+  report.harnessVersion = replayTask ? 'task-replay' : execFileSync(bin, ['--version'], { encoding: 'utf8' }).trim();
   const run = async cmdArgs => {
     child = spawn(bin, cmdArgs, { cwd: workDir, stdio: ['ignore', 'pipe', 'pipe'] });
     timer = setTimeout(() => { report.timedOut = true; child.kill(); }, 300000);
@@ -83,7 +86,14 @@ try {
     createInterface({ input: child.stdout }).on('line', line => { output += line + '\n'; try { events.push(JSON.parse(line)); } catch {} });
     const [code] = await once(child, 'close'); return code;
   };
-  if (harness === 'claude') {
+  if (replayTask) {
+    report.model = null;
+    child = spawn(process.execPath, [resolve(root, 'scripts/task.mjs'), 'replay', replayTask], { cwd: root, env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+    child.stderr.on('data', d => { errors = (errors + d).slice(-12000); });
+    child.stdout.on('data', d => { output += d; });
+    timer = setTimeout(() => { report.timedOut = true; child.kill(); }, 300000);
+    [report.exitCode] = await once(child, 'close');
+  } else if (harness === 'claude') {
     const mcpConfig = resolve(dir, 'mcp-config.json');
     await writeFile(mcpConfig, JSON.stringify({ mcpServers: { echoflow: { ...server, env } } }));
     report.model = process.env.ECHOFLOW_CLAUDE_MODEL ?? 'sonnet';
@@ -124,10 +134,16 @@ finally {
     screenshots.push({ file, validPng, width: validPng ? data.readUInt32BE(16) : null, height: validPng ? data.readUInt32BE(20) : null,
       sha256: data ? createHash('sha256').update(data).digest('hex') : null });
   }
-  Object.assign(report, gradeDesktopAutonomous({ records, observations, bytes, events, exitCode: report.exitCode, screenshots, harness }));
+  const grade = gradeDesktopAutonomous({ records, observations, bytes, events, exitCode: report.exitCode, screenshots, harness: replayTask ? 'codex' : harness });
+  if (replayTask) {
+    // Model criteria do not apply; success = replay exited 0 and the outer observer saw every outcome.
+    const { formConfirmed, exactDownload, resetObserved } = grade.criteria;
+    Object.assign(report, { criteria: { replayExited: report.exitCode === 0, formConfirmed, exactDownload, resetObserved }, steps: records.length, latency: grade.latency });
+    report.success = Object.values(report.criteria).every(Boolean);
+  } else Object.assign(report, grade);
   if (report.error || report.timedOut) report.success = false;
   report.screenshots = screenshots;
-  await writeFile(resolve(dir, 'trace-summary.jsonl'), normalizeEvents(events, harness, 'desktop').trace.map(t => JSON.stringify(t) + '\n').join(''));
+  if (!replayTask) await writeFile(resolve(dir, 'trace-summary.jsonl'), normalizeEvents(events, harness, 'desktop').trace.map(t => JSON.stringify(t) + '\n').join(''));
   await writeFile(resolve(dir, 'report.json'), JSON.stringify(report, null, 2));
 }
 console.log(JSON.stringify({ success: report.success, report: resolve(dir, 'report.json'), criteria: report.criteria, error: report.error }));

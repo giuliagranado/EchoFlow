@@ -1,0 +1,14 @@
+{
+  "index": {
+    "exit": 1,
+    "eventsOnWrongPage": 0,
+    "stoppedAtStep": 1,
+    "reason": "target region at (144,177) differs from recording: meanDiff=23.76 exceeds 12"
+  },
+  "bench07": {
+    "exit": 1,
+    "eventsOnWrongPage": 0,
+    "stoppedAtStep": 1,
+    "reason": "target region at (144,177) differs from recording: meanDiff=23.76 exceeds 12"
+  }
+}

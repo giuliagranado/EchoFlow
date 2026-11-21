@@ -16,6 +16,8 @@ Planejamento, sprints, tarefas e estado atual: [docs/planejamento.md](docs/plane
 | Benchmark de 20 tarefas pelo desktop real | — | Claude Code **20/20** |
 | Multi-app (CSV → planilha no Calc) | — | Claude Code ✔ 48 ações, 5 totais conferem ([multiapp](docs/multiapp.md)) |
 | Benchmark Power BI em 6 níveis | — | Claude Code L1–L3 ✔ (L4–L6 pendentes por cota da API) ([Power BI](docs/powerbi-benchmark.md)) |
+| Power BI Desktop, 6 níveis (PDF-46..48) | — | Claude Code **6/6** |
+| Reexecução gravada sem modelo, com trava pré-clique | — | **10/10**; tela errada parada antes do 1º clique |
 | Grounding local (sem API) | — | LFM3-VL-2B 50/50 em 0,73 s ([grounding](docs/grounding.md)) |
 <!-- STATUS:END -->
 

@@ -1,0 +1,52 @@
+{
+  "level": "L5",
+  "pass": true,
+  "fileSizeBytes": 50899,
+  "version": "1.32",
+  "reportFormat": "pbir",
+  "dataModel": {
+    "present": true,
+    "readable": false,
+    "sizeBytes": 39990,
+    "reason": "Binary DataModel (ABF/XPress9) cannot be parsed without a proprietary VertiPaq reader"
+  },
+  "pagesCount": 1,
+  "levels": {
+    "L5": {
+      "level": 5,
+      "name": "L5: Page-level filter and descending sort by valor",
+      "pass": true,
+      "details": "Verified page-level filter on \"Página 1\" and descending sort by valor",
+      "evidence": {
+        "hasPageFilter": true,
+        "pageFilterCount": 1,
+        "hasDescSort": true,
+        "chartOrderBy": [
+          {
+            "page": "Página 1",
+            "orderBy": [
+              {
+                "Direction": 2,
+                "Expression": {
+                  "Aggregation": {
+                    "Expression": {
+                      "Column": {
+                        "Expression": {
+                          "SourceRef": {
+                            "Entity": "vendas"
+                          }
+                        },
+                        "Property": "valor"
+                      }
+                    },
+                    "Function": 0
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      }
+    }
+  }
+}

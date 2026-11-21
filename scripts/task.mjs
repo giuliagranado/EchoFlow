@@ -12,6 +12,10 @@ import { agyConfigPath, withAgyEntry } from './harness-autonomous.mjs';
 
 export const TASK_VERSION = '1.0';
 export const DEFAULT_HASH_THRESHOLD = 16;
+// Calibrated on Windows 20/11/2026: 128 px crops gave meanDiff <= 3 on the recorded page and >= 23 on other pages; 64 px overlapped (8.4 vs 8.6).
+export const PRECONDITION_SIZE = 128;
+export const PRECONDITION_GRID = 24;
+export const PRECONDITION_MAX_MEAN_DIFF = 12;
 
 const REPO_ROOT = fileURLToPath(new URL('../', import.meta.url));
 const REPO_ROOT_URL = new URL('../', import.meta.url).href;
@@ -193,6 +197,46 @@ export function computePngAhash(buffer) {
   return Buffer.from(bytes).toString('hex');
 }
 
+// Grayscale grid x grid area-average of the size x size crop centered at (x, y), clamped to the image; base64.
+export function computePatchGray(buffer, x, y, size = PRECONDITION_SIZE, grid = PRECONDITION_GRID) {
+  const { width, height, luma } = decodePng(buffer);
+  const w = Math.min(size, width);
+  const h = Math.min(size, height);
+  const x0 = Math.max(0, Math.min(width - w, Math.round(x - w / 2)));
+  const y0 = Math.max(0, Math.min(height - h, Math.round(y - h / 2)));
+  const out = new Uint8Array(grid * grid);
+  for (let gy = 0; gy < grid; gy++) {
+    const ca = Math.min(h - 1, Math.floor((gy * h) / grid));
+    const ya = y0 + ca;
+    const yb = y0 + Math.max(ca + 1, Math.floor(((gy + 1) * h) / grid));
+    for (let gx = 0; gx < grid; gx++) {
+      const ra = Math.min(w - 1, Math.floor((gx * w) / grid));
+      const xa = x0 + ra;
+      const xb = x0 + Math.max(ra + 1, Math.floor(((gx + 1) * w) / grid));
+      let sum = 0;
+      for (let yy = ya; yy < yb; yy++) for (let xx = xa; xx < xb; xx++) sum += luma[yy * width + xx];
+      out[gy * grid + gx] = Math.round(sum / ((yb - ya) * (xb - xa)));
+    }
+  }
+  return Buffer.from(out).toString('base64');
+}
+
+export function patchMeanDiff(grayA, grayB) {
+  const a = Buffer.from(grayA, 'base64');
+  const b = Buffer.from(grayB, 'base64');
+  if (a.length === 0 || a.length !== b.length) throw new Error('Patches must be non-empty and of equal size');
+  let sum = 0;
+  for (let i = 0; i < a.length; i++) sum += Math.abs(a[i] - b[i]);
+  return sum / a.length;
+}
+
+// Desktop steps that act on a screen point: {x, y} of the (start) target, else null.
+export function pointOfStep(args) {
+  const pointActions = ['click', 'double_click', 'right_click', 'move', 'scroll', 'drag'];
+  if (!pointActions.includes(args?.action) || !Number.isFinite(args.x) || !Number.isFinite(args.y)) return null;
+  return { x: args.x, y: args.y };
+}
+
 export function hammingDistance(hexA, hexB) {
   if (typeof hexA !== 'string' || typeof hexB !== 'string' || hexA.length !== hexB.length || hexA.length === 0) {
     throw new Error('Hashes must be non-empty hex strings of equal length');
@@ -260,6 +304,7 @@ function browserExpectFromState(state = {}) {
 
 export async function stepsFromAuditRecords(auditDir, tool, records) {
   const steps = [];
+  let prevAfter = null;
   for (const rec of records) {
     if (tool === 'browser') {
       if (!rec.action || typeof rec.action !== 'object') continue;
@@ -278,7 +323,17 @@ export async function stepsFromAuditRecords(auditDir, tool, records) {
         const buf = await readFile(pngPath);
         expect = { hash: computePngAhash(buf), threshold: DEFAULT_HASH_THRESHOLD };
       }
-      steps.push({ args, expect });
+      const step = { args, expect };
+      const point = pointOfStep(args);
+      const beforeFile = rec.before ?? prevAfter;
+      if (point && beforeFile) {
+        const gray = computePatchGray(await readFile(resolve(auditDir, beforeFile)), point.x, point.y);
+        step.precondition = {
+          ...point, size: PRECONDITION_SIZE, grid: PRECONDITION_GRID, gray, maxMeanDiff: PRECONDITION_MAX_MEAN_DIFF,
+        };
+      }
+      steps.push(step);
+      if (rec.after) prevAfter = rec.after;
     }
   }
   return steps;
@@ -453,6 +508,24 @@ export function checkDesktopExpect(expect, state, imageBase64) {
   return { ok: true };
 }
 
+export function checkDesktopPrecondition(pre, imageBase64) {
+  if (!imageBase64) {
+    return { ok: false, reason: `no screenshot available to verify target region at (${pre.x},${pre.y})`, expected: pre, actual: null };
+  }
+  const gray = computePatchGray(Buffer.from(imageBase64, 'base64'), pre.x, pre.y, pre.size, pre.grid);
+  const meanDiff = patchMeanDiff(gray, pre.gray);
+  const max = pre.maxMeanDiff ?? PRECONDITION_MAX_MEAN_DIFF;
+  if (meanDiff > max) {
+    return {
+      ok: false,
+      reason: `target region at (${pre.x},${pre.y}) differs from recording: meanDiff=${meanDiff.toFixed(2)} exceeds ${max}`,
+      expected: { x: pre.x, y: pre.y, maxMeanDiff: max },
+      actual: { meanDiff },
+    };
+  }
+  return { ok: true, meanDiff };
+}
+
 export function checkDone(done, tool, lastState, lastImageBase64) {
   const check = done?.check;
   if (!check || typeof check !== 'object' || !check.type) return { ok: true };
@@ -610,6 +683,12 @@ async function runFallbackHarness({ task, harness, deviation, fixtureUrl }) {
 
 export async function replayTask(task, options = {}) {
   validateTask(task);
+  if (task.tool === 'desktop' && !options.allowUnverified) {
+    const idx = task.steps.findIndex(st => pointOfStep(st.args) && !st.precondition);
+    if (idx >= 0) {
+      throw new Error(`Refusing to replay: desktop step ${idx} (${task.steps[idx].args.action}) has no precondition, so a wrong screen would go undetected. Re-record the task or pass --allow-unverified.`);
+    }
+  }
   const fixtureUrl = options.fixtureUrl
     ?? process.env.ECHOFLOW_FIXTURE_URL
     ?? task.start?.fixtureUrl
@@ -636,8 +715,8 @@ export async function replayTask(task, options = {}) {
   if (auditDir) childEnv.ECHOFLOW_AUDIT_DIR = auditDir;
   else delete childEnv.ECHOFLOW_AUDIT_DIR;
 
-  const client = new Client({ name: 'echoflow-task-replay', version: '0.1.0' });
-  const transport = new StdioClientTransport({
+  const client = options.client ?? new Client({ name: 'echoflow-task-replay', version: '0.1.0' });
+  const transport = options.client ? undefined : new StdioClientTransport({
     command: process.execPath,
     args: [SERVER_ENTRY],
     env: childEnv,
@@ -653,6 +732,13 @@ export async function replayTask(task, options = {}) {
     await client.connect(transport);
     for (let i = 0; i < task.steps.length; i++) {
       const step = task.steps[i];
+      if (task.tool === 'desktop' && step.precondition) {
+        const pre = checkDesktopPrecondition(step.precondition, lastImageBase64);
+        if (!pre.ok) {
+          deviation = { stepIndex: i, args: step.args, reason: pre.reason, expected: pre.expected, actual: pre.actual };
+          break;
+        }
+      }
       const result = await client.callTool({ name: task.tool, arguments: step.args });
       if (result.isError) {
         const msg = (result.content ?? []).find(c => c.type === 'text')?.text ?? 'MCP tool returned isError';
@@ -745,6 +831,8 @@ export async function replayTask(task, options = {}) {
 
 export function compileTask(task) {
   validateTask(task);
+  // shortcut: the standalone script lacks the pre-action region check (checkDesktopPrecondition); add it before allowing desktop compile.
+  if (task.tool === 'desktop') throw new Error('compile supports browser tasks only; replay desktop tasks with `task replay`, which checks each target region before acting');
   const taskLiteral = JSON.stringify(task, null, 2);
   const repoRootUrlLiteral = JSON.stringify(REPO_ROOT_URL);
   return `// Auto-generated standalone EchoFlow task replay script (CP4 / PDF-27)
@@ -1029,6 +1117,8 @@ function parseFlags(args) {
     const a = args[i];
     if (a === '--yes' || a === '-y') {
       flags.yes = true;
+    } else if (a === '--allow-unverified') {
+      flags.allowUnverified = true;
     } else if (a.startsWith('--') || a === '-o') {
       const key = a === '-o' ? 'output' : a.slice(2);
       const val = args[i + 1];
@@ -1047,7 +1137,7 @@ function usage() {
     'Usage:',
     '  node scripts/task.mjs record <audit-dir> --tool browser|desktop --goal "..." [-o task.json] [--name "..."]',
     '  node scripts/task.mjs compile <task.json> [-o replay.mjs]',
-    '  node scripts/task.mjs replay <task.json> [--fallback claude|agy]',
+    '  node scripts/task.mjs replay <task.json> [--fallback claude|agy] [--allow-unverified]',
     '  node scripts/task.mjs criterion <task.json> [--yes]',
   ].join('\n');
 }
@@ -1096,6 +1186,7 @@ async function main() {
       taskPath: absTaskPath,
       fallback: flags.fallback,
       fixtureUrl: flags['fixture-url'],
+      allowUnverified: Boolean(flags.allowUnverified),
     });
     const { task: _task, ...summary } = result;
     console.log(JSON.stringify(summary));

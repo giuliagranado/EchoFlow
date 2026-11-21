@@ -145,6 +145,47 @@
               }
             },
             "additionalProperties": true
+          },
+          "precondition": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "x",
+              "y",
+              "size",
+              "grid",
+              "gray",
+              "maxMeanDiff"
+            ],
+            "description": "Desktop point steps only: grayscale patch of the screen BEFORE the step, checked before sending it; replay stops if the mean absolute difference exceeds maxMeanDiff.",
+            "properties": {
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              },
+              "size": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Side in pixels of the crop centered at (x, y), clamped to the screenshot."
+              },
+              "grid": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Side of the downscaled grayscale grid (area average)."
+              },
+              "gray": {
+                "type": "string",
+                "contentEncoding": "base64",
+                "description": "Base64 of grid*grid grayscale bytes."
+              },
+              "maxMeanDiff": {
+                "type": "number",
+                "minimum": 0,
+                "description": "Maximum allowed mean absolute difference (0-255) between stored and live patch."
+              }
+            }
           }
         }
       }

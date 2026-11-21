@@ -1,0 +1,134 @@
+[
+  {
+    "timestamp": "2026-11-21T03:39:22.187Z",
+    "success": true,
+    "criteria": {
+      "replayExited": true,
+      "formConfirmed": true,
+      "exactDownload": true,
+      "resetObserved": true
+    },
+    "steps": 8,
+    "avgActionMs": 286
+  },
+  {
+    "timestamp": "2026-11-21T03:39:42.775Z",
+    "success": true,
+    "criteria": {
+      "replayExited": true,
+      "formConfirmed": true,
+      "exactDownload": true,
+      "resetObserved": true
+    },
+    "steps": 8,
+    "avgActionMs": 286
+  },
+  {
+    "timestamp": "2026-11-21T03:39:47.969Z",
+    "success": true,
+    "criteria": {
+      "replayExited": true,
+      "formConfirmed": true,
+      "exactDownload": true,
+      "resetObserved": true
+    },
+    "steps": 8,
+    "avgActionMs": 285
+  },
+  {
+    "timestamp": "2026-11-21T03:39:53.174Z",
+    "success": true,
+    "criteria": {
+      "replayExited": true,
+      "formConfirmed": true,
+      "exactDownload": true,
+      "resetObserved": true
+    },
+    "steps": 8,
+    "avgActionMs": 298
+  },
+  {
+    "timestamp": "2026-11-21T03:39:58.319Z",
+    "success": true,
+    "criteria": {
+      "replayExited": true,
+      "formConfirmed": true,
+      "exactDownload": true,
+      "resetObserved": true
+    },
+    "steps": 8,
+    "avgActionMs": 291
+  },
+  {
+    "timestamp": "2026-11-21T03:40:03.392Z",
+    "success": true,
+    "criteria": {
+      "replayExited": true,
+      "formConfirmed": true,
+      "exactDownload": true,
+      "resetObserved": true
+    },
+    "steps": 8,
+    "avgActionMs": 291
+  },
+  {
+    "timestamp": "2026-11-21T03:40:08.544Z",
+    "success": true,
+    "criteria": {
+      "replayExited": true,
+      "formConfirmed": true,
+      "exactDownload": true,
+      "resetObserved": true
+    },
+    "steps": 8,
+    "avgActionMs": 287
+  },
+  {
+    "timestamp": "2026-11-21T03:40:13.670Z",
+    "success": true,
+    "criteria": {
+      "replayExited": true,
+      "formConfirmed": true,
+      "exactDownload": true,
+      "resetObserved": true
+    },
+    "steps": 8,
+    "avgActionMs": 289
+  },
+  {
+    "timestamp": "2026-11-21T03:40:18.727Z",
+    "success": true,
+    "criteria": {
+      "replayExited": true,
+      "formConfirmed": true,
+      "exactDownload": true,
+      "resetObserved": true
+    },
+    "steps": 8,
+    "avgActionMs": 289
+  },
+  {
+    "timestamp": "2026-11-21T03:40:23.901Z",
+    "success": true,
+    "criteria": {
+      "replayExited": true,
+      "formConfirmed": true,
+      "exactDownload": true,
+      "resetObserved": true
+    },
+    "steps": 8,
+    "avgActionMs": 289
+  },
+  {
+    "timestamp": "2026-11-21T03:40:29.070Z",
+    "success": true,
+    "criteria": {
+      "replayExited": true,
+      "formConfirmed": true,
+      "exactDownload": true,
+      "resetObserved": true
+    },
+    "steps": 8,
+    "avgActionMs": 294
+  }
+]

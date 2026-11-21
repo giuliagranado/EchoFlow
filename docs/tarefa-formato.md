@@ -30,6 +30,11 @@ Cada passo contém:
     - `hash`: *average hash* em escala de cinza `16×16` (256 bits em hexadecimal de 64 caracteres), calculado diretamente sobre os pixels do PNG via `node:zlib` sem dependências externas.
     - `threshold`: distância de Hamming máxima permitida entre o hash observado e o esperado (padrão `16` bits em 256).
     - Para ações de encerramento (`stop`, `close`), que não retornam imagem, usa-se `{ "ok": true }`.
+- **`precondition`** (somente `desktop`, passos com ponto: `click`, `double_click`, `right_click`, `move`, `scroll` e `drag` com `x`/`y`): verificação **antes** de enviar o passo, para não agir numa tela errada. Gravada a partir da captura anterior ao passo (`before` do registro de auditoria ou o `after` do passo anterior):
+  - `x`, `y`: ponto alvo; `size` (`64`): lado em pixels do recorte centrado em `(x, y)`, limitado à imagem; `grid` (`24`): lado da grade de média por área em escala de cinza; `gray`: base64 dos `24×24` bytes.
+  - `maxMeanDiff` (`18`): diferença absoluta média máxima (0–255) entre o recorte gravado e o da última captura devolvida pelo MCP. Se maior, o passo **não é enviado** e o replay para com `target region at (x,y) differs from recording: meanDiff=…` (aciona `--fallback`, se pedido).
+  - `type`/`key` não têm coordenadas: só rodam se o passo com ponto anterior passou na sua precondição (o replay para na primeira falha).
+  - O `expect.hash` global continua como sinal secundário, após o passo.
 
 ### Critério de pronto (`done`) — PDF-31
 
@@ -104,6 +109,8 @@ A CLI `scripts/task.mjs` implementa todo o ciclo de vida do CP4:
    ```sh
    node scripts/task.mjs replay task.json
    node scripts/task.mjs replay task.json --fallback claude|agy
+   node scripts/task.mjs replay task.json --allow-unverified
    ```
+   - Tarefas `desktop` antigas, com passos de ponto sem `precondition`, são **recusadas** (erro com o motivo); use `--allow-unverified` para reexecutar mesmo assim, sem a proteção contra tela errada. Re-gravar a tarefa é o caminho recomendado. O `compile` aceita só tarefas `browser` e recusa tarefas `desktop`, porque o script compilado não teria a checagem de `precondition`. Tarefas desktop são reexecutadas com `task replay`.
    - Sem `--fallback`: executa passo a passo sem modelo; ao primeiro `expect` ou `done.check` que falhar, reporta o desvio e encerra com código `1`.
    - Com `--fallback claude|agy`: ao detectar desvio no passo `k`, aciona a CLI do harness (mesmo padrão de configuração de `scripts/harness-autonomous.mjs`, via `withAgyEntry` e `agyConfigPath` para `agy`, ou `--mcp-config` para `claude`), instruindo o modelo a atingir `done.criterion`. Em seguida lê os passos gravados no log de auditoria do fallback, substitui a cauda falha (`steps.slice(k)`) pelos novos passos, registra uma entrada em `history` e salva o `task.json` atualizado.

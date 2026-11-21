@@ -1,0 +1,137 @@
+{
+  "pass": true,
+  "fileSizeBytes": 50892,
+  "version": "1.32",
+  "reportFormat": "pbir",
+  "dataModel": {
+    "present": true,
+    "readable": false,
+    "sizeBytes": 39990,
+    "reason": "Binary DataModel (ABF/XPress9) cannot be parsed without a proprietary VertiPaq reader"
+  },
+  "pagesCount": 1,
+  "levels": {
+    "L1": {
+      "level": 1,
+      "name": "L1: Get Data (vendas.csv) and Load",
+      "pass": true,
+      "details": "Found vendas dataset references in: DiagramLayout, Report/definition",
+      "evidence": {
+        "sources": [
+          "DiagramLayout",
+          "Report/definition"
+        ],
+        "dataModelPresent": true,
+        "dataModelReadable": false
+      }
+    },
+    "L2": {
+      "level": 2,
+      "name": "L2: Clustered Column Chart (valor by regiao — PDF-47)",
+      "pass": true,
+      "details": "Verified drag-drop roles on page \"Resumo Vendas\": Category=[\"vendas.regiao\"], Y=[\"Sum(vendas.valor)\"]",
+      "evidence": {
+        "evaluations": [
+          {
+            "page": "Resumo Vendas",
+            "visualId": "0ff6c1180c76007d88b7",
+            "pass": true,
+            "swapped": false,
+            "roleAssignments": {
+              "Category": [
+                "vendas.regiao"
+              ],
+              "Y": [
+                "Sum(vendas.valor)"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "L3": {
+      "level": 3,
+      "name": "L3: Slicer by produto with active selection",
+      "pass": true,
+      "details": "Slicer on produto with selected value(s): [\"Notebook\"]",
+      "evidence": {
+        "evaluations": [
+          {
+            "page": "Resumo Vendas",
+            "visualId": "be7381432bde09022c03",
+            "hasProduto": true,
+            "selectedValues": [
+              "Notebook"
+            ],
+            "hasSelection": true,
+            "matchesTarget": true,
+            "pass": true
+          }
+        ]
+      }
+    },
+    "L4": {
+      "level": 4,
+      "name": "L4: DAX Measure Ticket Medio in Card",
+      "pass": true,
+      "details": "Verified Card projecting \"Ticket Medio\" in Report/definition. Note: Binary DataModel (ABF/XPress9) cannot be parsed without a proprietary VertiPaq reader; DAX formula text could not be read directly from binary DataModel.",
+      "evidence": {
+        "cardFound": true,
+        "cardVisualType": "cardVisual",
+        "daxVerifiedInSchema": null,
+        "schemaMeasure": null,
+        "dataModelReadable": false,
+        "dataModelNote": "Binary DataModel (ABF/XPress9) cannot be parsed without a proprietary VertiPaq reader"
+      }
+    },
+    "L5": {
+      "level": 5,
+      "name": "L5: Page-level filter and descending sort by valor",
+      "pass": true,
+      "details": "Verified page-level filter on \"Resumo Vendas\" and descending sort by valor",
+      "evidence": {
+        "hasPageFilter": true,
+        "pageFilterCount": 1,
+        "hasDescSort": true,
+        "chartOrderBy": [
+          {
+            "page": "Resumo Vendas",
+            "orderBy": [
+              {
+                "Direction": 2,
+                "Expression": {
+                  "Aggregation": {
+                    "Expression": {
+                      "Column": {
+                        "Expression": {
+                          "SourceRef": {
+                            "Entity": "vendas"
+                          }
+                        },
+                        "Property": "valor"
+                      }
+                    },
+                    "Function": 0
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "L6": {
+      "level": 6,
+      "name": "L6: Rename page to \"Resumo Vendas\" and save .pbix",
+      "pass": true,
+      "details": "Verified saved .pbix with page \"Resumo Vendas\" (50892 bytes)",
+      "evidence": {
+        "expectedPageName": "Resumo Vendas",
+        "foundPageNames": [
+          "Resumo Vendas"
+        ],
+        "fileSizeBytes": 50892
+      }
+    }
+  }
+}

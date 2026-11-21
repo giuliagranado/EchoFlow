@@ -9,17 +9,21 @@ import { PassThrough } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { deflateSync } from 'node:zlib';
-import {
+import { PRECONDITION_SIZE,
   DEFAULT_HASH_THRESHOLD,
+  PRECONDITION_MAX_MEAN_DIFF,
   checkBrowserExpect,
   checkDesktopExpect,
   compileTask,
+  computePatchGray,
   computePngAhash,
   confirmCriterion,
   decodePng,
   hammingDistance,
+  patchMeanDiff,
   proposeDoneCriterion,
   recordTask,
+  replayTask,
   validateTask,
 } from '../scripts/task.mjs';
 
@@ -268,4 +272,132 @@ test('criterion CLI prompts y/n on stdin and exits accordingly', async () => {
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+// --- desktop preconditions (wrong-screen guard) ---
+
+// 200x120 screens. 'form': white page, grey header, dark-bordered text field near (100,60).
+const SCREEN_W = 200;
+const SCREEN_H = 120;
+function formScreen(noise = 0) {
+  return encodeSyntheticPng(SCREEN_W, SCREEN_H, 2, (x, y) => {
+    let v = 250;
+    if (y < 14) v = 120;
+    else if (x >= 60 && x < 140 && y >= 50 && y < 70) v = (x < 62 || x >= 138 || y < 52 || y >= 68) ? 20 : 235;
+    if (x >= 70 && x < 90 && y >= 56 && y < 64) v = 40; // typed text
+    if (noise) v += ((x * 7 + y * 13) % (2 * noise + 1)) - noise;
+    return [v, v, v];
+  });
+}
+const blankScreen = () => encodeSyntheticPng(SCREEN_W, SCREEN_H, 2, () => [255, 255, 255]);
+// 'index' layout: two big dark cards, no field under (100,60).
+const indexScreen = () => encodeSyntheticPng(SCREEN_W, SCREEN_H, 2, (x, y) => {
+  const v = y < 14 ? 120 : ((x >= 40 && x < 100 && y >= 30 && y < 100) || (x >= 110 && x < 180 && y >= 30 && y < 100)) ? 60 : 250;
+  return [v, v, v];
+});
+
+test('precondition: identical, noisy, blank and different-layout patches vs recorded text-field patch', () => {
+  const rec = computePatchGray(formScreen(), 100, 60);
+  assert.equal(Buffer.from(rec, 'base64').length, 24 * 24);
+  const same = patchMeanDiff(rec, computePatchGray(formScreen(), 100, 60));
+  const noisy = patchMeanDiff(rec, computePatchGray(formScreen(5), 100, 60));
+  const blank = patchMeanDiff(rec, computePatchGray(blankScreen(), 100, 60));
+  const other = patchMeanDiff(rec, computePatchGray(indexScreen(), 100, 60));
+  console.log(`meanDiff same=${same} noisy=${noisy.toFixed(2)} blank=${blank.toFixed(2)} otherLayout=${other.toFixed(2)}`);
+  assert.equal(same, 0);
+  assert.ok(noisy > 0 && noisy <= PRECONDITION_MAX_MEAN_DIFF, `noisy=${noisy}`);
+  assert.ok(blank > PRECONDITION_MAX_MEAN_DIFF, `blank=${blank}`);
+  assert.ok(other > PRECONDITION_MAX_MEAN_DIFF, `other=${other}`);
+  // coordinates outside the image are clamped, never throw
+  assert.equal(Buffer.from(computePatchGray(formScreen(), -50, 9999), 'base64').length, 24 * 24);
+});
+
+test('recordTask fills desktop preconditions from before-screenshots (rec.before or previous after)', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'echoflow-task-pre-'));
+  try {
+    await writeFile(join(dir, '001.png'), formScreen());
+    await writeFile(join(dir, '002.png'), blankScreen());
+    await writeFile(join(dir, '003.png'), indexScreen());
+    const records = [
+      { step: 1, params: { action: 'open' }, after: '001.png', ok: true },
+      { step: 2, params: { action: 'click', x: 100, y: 60 }, after: '002.png', ok: true },
+      { step: 3, params: { action: 'type', text: 'hi' }, after: '002.png', ok: true },
+      { step: 4, params: { action: 'scroll', x: 20, y: 30, dy: 3 }, before: '003.png', after: '003.png', ok: true },
+    ];
+    await writeFile(join(dir, 'desktop.jsonl'), records.map(r => JSON.stringify(r)).join('\n') + '\n');
+    const task = await recordTask({ auditDir: dir, tool: 'desktop', goal: 'precondition recording' });
+    assert.equal(task.steps[0].precondition, undefined);
+    assert.equal(task.steps[2].precondition, undefined);
+    assert.deepEqual(
+      { ...task.steps[1].precondition, gray: undefined },
+      { x: 100, y: 60, size: PRECONDITION_SIZE, grid: 24, gray: undefined, maxMeanDiff: PRECONDITION_MAX_MEAN_DIFF },
+    );
+    assert.equal(task.steps[1].precondition.gray, computePatchGray(formScreen(), 100, 60));
+    assert.equal(task.steps[3].precondition.gray, computePatchGray(indexScreen(), 20, 30));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+// Every non-close reply shows `screen`; records the actions it was asked to perform.
+function fakeDesktopClient(screen) {
+  const calls = [];
+  return {
+    calls,
+    connect: async () => {},
+    close: async () => {},
+    callTool: async ({ arguments: args }) => {
+      calls.push(args.action);
+      if (args.action === 'stop' || args.action === 'close') return { content: [{ type: 'text', text: '{"ok":true}' }] };
+      return {
+        structuredContent: { ok: true },
+        content: [{ type: 'text', text: '{"ok":true}' }, { type: 'image', data: screen.toString('base64'), mimeType: 'image/png' }],
+      };
+    },
+  };
+}
+
+function desktopTask() {
+  const form = formScreen();
+  const pre = { x: 100, y: 60, size: PRECONDITION_SIZE, grid: 24, gray: computePatchGray(form, 100, 60), maxMeanDiff: PRECONDITION_MAX_MEAN_DIFF };
+  const expect = { hash: computePngAhash(form), threshold: 16 };
+  return {
+    version: '1.0', name: 'pre', goal: 'g', tool: 'desktop', start: {},
+    steps: [
+      { args: { action: 'open' }, expect: { ok: true } },
+      { args: { action: 'click', x: 100, y: 60 }, expect, precondition: pre },
+      { args: { action: 'type', text: 'hi' }, expect },
+    ],
+    done: { criterion: 'form visible', check: { type: 'desktop_hash', hash: computePngAhash(form), threshold: 16 } },
+    history: [],
+  };
+}
+
+test('replay with fake MCP client stops BEFORE sending a click when the target region differs', async () => {
+  const fake = fakeDesktopClient(indexScreen()); // open shows a different page
+  const res = await replayTask(desktopTask(), { client: fake, artifactDir: tmpdir() });
+  assert.equal(res.ok, false);
+  assert.equal(res.stepsExecuted, 1);
+  assert.equal(res.deviation.stepIndex, 1);
+  assert.match(res.deviation.reason, /target region at \(100,60\) differs from recording: meanDiff=/);
+  assert.ok(!fake.calls.includes('click'), `click was sent: ${fake.calls}`);
+  assert.ok(!fake.calls.includes('type'));
+});
+
+test('replay with fake MCP client proceeds when screens match', async () => {
+  const fake = fakeDesktopClient(formScreen(3));
+  const res = await replayTask(desktopTask(), { client: fake, artifactDir: tmpdir() });
+  assert.equal(res.ok, true, JSON.stringify(res.deviation));
+  assert.equal(res.stepsExecuted, 3);
+  assert.deepEqual(fake.calls.slice(0, 3), ['open', 'click', 'type']);
+});
+
+test('replay refuses old desktop tasks without preconditions unless allowUnverified', async () => {
+  const task = desktopTask();
+  delete task.steps[1].precondition;
+  const fake = fakeDesktopClient(indexScreen());
+  await assert.rejects(replayTask(task, { client: fake, artifactDir: tmpdir() }), /no precondition.*--allow-unverified/s);
+  assert.equal(fake.calls.length, 0);
+  const res = await replayTask(task, { client: fakeDesktopClient(formScreen()), artifactDir: tmpdir(), allowUnverified: true });
+  assert.equal(res.ok, true, JSON.stringify(res.deviation));
 });

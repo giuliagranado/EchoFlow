@@ -42,7 +42,7 @@ Estado de cada item do Notion, atualizado a cada onda. Itens que dependem de pes
 | MVP-14 | Incompatibilidades e falhas | em curso | harness-autonomous.md | consolidar após baterias |
 | MVP-15 | Matriz 10× harness×SO | 1/4: Claude×Windows 10/10; agy×Windows pendente; Ubuntu × Claude/agy bloqueado (hardware) | metricas.md | Ubuntu × Claude/agy pendente (hardware) |
 | MVP-16 | Instalação e uso | ✔ docs/instalacao.md + scripts/install.ps1/.sh; teste < 15 min com outra pessoa pendente | — | teste < 15 min por outra pessoa |
-| MVP-17 | Demonstração e entrega | parcial: runner + ffmpeg prontos; vídeo reserva pendente (máquina livre) | — | gravação e regulamento do hackathon |
+| MVP-17 | Demonstração e entrega | ✔ vídeo reserva gravado (artifacts/, fora do Git); ensaio com a equipe pendente | — | gravação e regulamento do hackathon |
 | PDF-03 | Testar 3 concorrentes no teste do Chrome | ✔ pesquisa (docs/pesquisa-concorrentes.md); teste dos 3 concorrentes pendente | — | — |
 | PDF-05 | Candidatos de VLM pequeno | ✔ docs/pesquisa-vlm-pequeno.md | — | — |
 | PDF-18 | Árvore UI Automation Windows | ✔ `elements` (UIA) com teste físico | — | — |
@@ -55,8 +55,8 @@ Estado de cada item do Notion, atualizado a cada onda. Itens que dependem de pes
 | PDF-25 | Formato da Tarefa | ✔ schemas/task.schema.json + docs/tarefa-formato.md | — | — |
 | PDF-26 | Gravar trajetória como procedimento | ✔ `task record` | — | — |
 | PDF-27 | Compilar procedimento em script | ✔ `task compile` | — | — |
-| PDF-28 | Reexecutar sem modelo | ✔ `task replay` (navegador; desktop com fingerprint) | — | — |
-| PDF-29 | Detectar desvio → fallback do modelo | ✔ desvio → fallback (testado com harness falso) | — | — |
+| PDF-28 | Reexecutar sem modelo | ✔ desktop real 10/10 sem modelo (docs/evidence/task-replay-desktop-windows) | — | — |
+| PDF-29 | Detectar desvio → fallback do modelo | ✔ trava pré-clique por região: página errada parada antes do 1º clique (0 eventos); fallback testado com harness falso | — | — |
 | PDF-30 | Atualizar procedimento após fallback | ✔ atualização do procedimento + history | — | — |
 | PDF-31 | Propor/confirmar critério de pronto | ✔ `task criterion` | — | — |
 | PDF-32 | 20 tarefas de teste com gabarito | ✔ 20 tarefas + gabarito | — | — |
@@ -67,7 +67,7 @@ Estado de cada item do Notion, atualizado a cada onda. Itens que dependem de pes
 | PDF-37 | Analisar falhas | template em docs/benchmark.md; sem falhas Claude a analisar | — | — |
 | PDF-38 | Telas do app | ✔ docs/app.md | — | — |
 | PDF-39 | Framework do app | ✔ Node http + HTML sem build (docs/app.md) | — | — |
-| PDF-40 | Protótipo: digitar tarefa e ver o agente | ✔ app/ (execução ao vivo por SSE) | — | — |
+| PDF-40 | Protótipo: digitar tarefa e ver o agente | ✔ app/ testado no desktop real: tarefa livre concluída e STOP mata o harness | — | — |
 | PDF-41 | Tarefas salvas e reexecução | ✔ tarefas salvas + reexecução | — | — |
 | PDF-42 | Confirmação do critério de pronto | ✔ confirmação obrigatória do critério | — | — |
 | PDF-43 | Preview antes de alterar arquivos | ✔ preview com passos que alteram conteúdo | — | — |
@@ -75,8 +75,8 @@ Estado de cada item do Notion, atualizado a cada onda. Itens que dependem de pes
 | PDF-45 | Teste com 3 usuários não técnicos | bloqueado: precisa de pessoas | — | — |
 | PDF-46 | Benchmark Power BI 6 níveis | ✔ 6 níveis + verificador .pbix, agora com PBIR (docs/powerbi-benchmark.md) | — | — |
 | PDF-47 | Verificar resultado de arrastar e soltar | ✔ verificação pela definição do relatório (PBIR ou Report/Layout) | — | — |
-| PDF-48 | Rodar benchmark por nível | parcial: Claude Code L1–L3 aprovados no Windows (US$ 1,14); L4–L6 interrompidos pelo limite de 5 h da API | — | — |
-| PDF-49 | Analisar falhas por nível | parcial: única falha real foi o verificador (PBIR) — corrigida; falhas de execução L4–L6 ainda não existem | — | — |
+| PDF-48 | Rodar benchmark por nível | ✔ Claude Code 6/6 níveis no Power BI 2.159 (US$ 2,68) | — | — |
+| PDF-49 | Analisar falhas por nível | ✔ falhas: verificador sem PBIR (corrigido) e limite de 5 h da API (retomado); DAX não verificável no modelo binário | — | — |
 
 ## Próximas ações
 

@@ -1,0 +1,29 @@
+{
+  "level": "L6",
+  "pass": true,
+  "fileSizeBytes": 50892,
+  "version": "1.32",
+  "reportFormat": "pbir",
+  "dataModel": {
+    "present": true,
+    "readable": false,
+    "sizeBytes": 39990,
+    "reason": "Binary DataModel (ABF/XPress9) cannot be parsed without a proprietary VertiPaq reader"
+  },
+  "pagesCount": 1,
+  "levels": {
+    "L6": {
+      "level": 6,
+      "name": "L6: Rename page to \"Resumo Vendas\" and save .pbix",
+      "pass": true,
+      "details": "Verified saved .pbix with page \"Resumo Vendas\" (50892 bytes)",
+      "evidence": {
+        "expectedPageName": "Resumo Vendas",
+        "foundPageNames": [
+          "Resumo Vendas"
+        ],
+        "fileSizeBytes": 50892
+      }
+    }
+  }
+}
