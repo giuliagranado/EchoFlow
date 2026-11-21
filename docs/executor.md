@@ -118,3 +118,36 @@ o bloco; observe a página antes de reenviar, pois os passos anteriores já ocor
 Para comparar no dataset difícil imagem inteira, recorte ampliado e recorte
 com grade, use `node scripts/grounding/compare-regions.mjs datasets/grounding-hard/labels.jsonl ollama`.
 Cada linha da saída registra variante, acerto e tempo incluindo localização inicial.
+
+### Blocos de ações no desktop
+
+`ECHOFLOW_DESKTOP_BATCH=1` oferece `desktop_steps` e `target_click` ao runner do
+app. `desktop_steps` recebe `monitor`, `beforeSha256` da última observação e
+`steps` com até cinco comandos. O bloco exige sessão aberta e mantém os limites
+de ações/tempo, screenshots e auditoria por comando do `DesktopSession`.
+
+Cada passo contém `command` (click, double_click, right_click, move, type, key,
+scroll ou wait) e `expect`. As condições disponíveis são
+`{kind: "frame_changed"}`, `{kind: "frame_unchanged"}` ou
+`{kind: "frame_sha256", sha256: "<hash conhecido>"}`. Antes de cada ação, o
+executor recaptura o monitor e compara com a última imagem aceita. Ao divergir,
+retorna erro, contagens `attempted`/`completed` e a imagem mais recente. Uma ação
+pode ter ocorrido mesmo quando a condição posterior falha. Observe antes de
+repetir. Mudança de imagem não comprova o resultado semântico da tarefa.
+
+A comparação SHA-256 é estrita sobre os bytes PNG. Animações, relógios ou cursores
+piscando podem interromper o bloco. A comparação não elimina a janela entre
+captura e entrada, nem isola o foco/teclado global de outro usuário na sessão.
+O uso adequado é uma sequência previsível em tela estável com operador disponível.
+
+`target_click` usa `ECHOFLOW_GROUNDING_PROVIDER` (padrão `ollama`),
+`ECHOFLOW_GROUNDING_MODEL` (padrão do Ollama `lfm3-vl`) e
+`ECHOFLOW_OLLAMA_URL`. O runner encaminha essas opções ao servidor MCP sem
+instalar ou iniciar serviços. Os relatórios registram o provedor/modelo configurados.
+A indisponibilidade do provedor retorna erro, sem troca automática de modelo pago.
+
+Para tarefas gravadas, o caminho existente `task replay` continua usando as
+pré-condições do procedimento. Blocos do desktop reduzem retornos ao harness em
+sequências novas previsíveis. O ganho de tempo desta alteração ainda precisa ser
+medido. Nenhum teste ou benchmark foi executado nesta continuação, a pedido do
+operador.

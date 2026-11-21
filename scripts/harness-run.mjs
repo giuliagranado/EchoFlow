@@ -181,13 +181,19 @@ export async function runHarnessGoal(options) {
   }
 
   const server = { command: process.execPath, args: [resolve(ROOT, 'dist/index.js')] };
-  const verified = mode === 'desktop' && process.env.ECHOFLOW_VERIFIED_TARGETS === '1';
+  const batch = mode === 'desktop' && process.env.ECHOFLOW_DESKTOP_BATCH === '1';
+  const verified = mode === 'desktop' && (process.env.ECHOFLOW_VERIFIED_TARGETS === '1' || batch);
   if (verified) {
     env.ECHOFLOW_VERIFIED_TARGETS = '1';
     env.ECHOFLOW_GROUNDING_PROVIDER = process.env.ECHOFLOW_GROUNDING_PROVIDER ?? 'ollama';
+    for (const key of ['ECHOFLOW_GROUNDING_MODEL', 'ECHOFLOW_OLLAMA_URL', 'ECHOFLOW_GROUNDING_PROMPT']) {
+      if (process.env[key]) env[key] = process.env[key];
+    }
+    if (batch) env.ECHOFLOW_DESKTOP_BATCH = '1';
   }
   let prompt = buildFreeformPrompt({ harness, mode, goal, criterion, monitor });
   if (verified) prompt += ' You may also use the EchoFlow target_click tool for single visible targets after open. Specify the monitor and verify the outcome before continuing.';
+  if (batch) prompt += ' Use the EchoFlow desktop_steps tool to group up to five predictable actions after open. Supply beforeSha256 from the latest observation and a frame postcondition per step. Do not batch exploratory clicks or irreversible actions. Stop at uncertainty and inspect the returned frame. A frame change only proves visual change, not completion. Monitor selection does not isolate shared keyboard focus.';
   await writeFile(resolve(outDir, 'prompt.txt'), prompt, 'utf8');
 
   const { command: bin } = resolveHarnessBinary(harness);
@@ -215,6 +221,10 @@ export async function runHarnessGoal(options) {
     monitor: monitor ?? null,
     goal,
     criterion: criterion || null,
+    desktopBatch: batch,
+    verifiedTargets: verified,
+    groundingProvider: verified ? env.ECHOFLOW_GROUNDING_PROVIDER : null,
+    groundingModel: verified ? env.ECHOFLOW_GROUNDING_MODEL ?? null : null,
     model: null,
     auditDir,
     exitCode: null,
@@ -274,7 +284,7 @@ export async function runHarnessGoal(options) {
         '--mcp-config', mcpConfig,
         '--strict-mcp-config',
         '--tools', '',
-        '--allowedTools', allowedTool, ...(verified ? ['mcp__echoflow__target_click'] : []),
+        '--allowedTools', [allowedTool, ...(verified ? ['mcp__echoflow__target_click'] : []), ...(batch ? ['mcp__echoflow__desktop_steps'] : [])].join(','),
         '--permission-mode', 'dontAsk',
         '--no-session-persistence',
         '--output-format', 'stream-json',

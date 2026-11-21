@@ -645,3 +645,14 @@ Em continuidade na branch `docs/sync-install-demo-sprints-post-pr32` (**[PR #33]
 - **[PR #35](https://github.com/giuliagranado/EchoFlow/pull/35)** (`aedb34f`, aberto com CI verde em Ubuntu e Windows, aguardando revisão independente): corrigiu o tratamento de linha JSONL final truncada em `sliceNewAuditRecords` (`scripts/grade-harness-desktop.mjs`, `MVP-14`), os hooks UIA/testes em `scripts/desktop/windows.ps1`, `test/windows-desktop.ps1` e `test/desktop.test.mjs`, além de registrar a aceitação formal do `MVP-04` em [decisoes.md](../decisoes.md).
 - Em auditoria paralela no Ubuntu (sem acionar mouse/teclado físico), foram verificados `npm run executor:eval` (**32/32**, 100%), `npm run grounding:eval -- --provider mock`, `eval-hard.mjs --provider mock`, e a disponibilidade dos CLIs `claude` (`2.1.197` em `~/.npm/_npx`) e `agy` (`1.2.7` em `~/.gemini/bin/agy`), adicionando o helper compartilhado `parseJsonlSafe` (`scripts/jsonl.mjs`) nos leitores JSONL e `resolveAgyBinary`/`resolveHarnessBinary` (`scripts/claude-desktop-autonomous.mjs`) nos runners (`harness-desktop-autonomous`, `harness-autonomous`, `harness-run`, `benchmark`, `task`, `powerbi`, `multiapp`, `grounding`).
 - **Pendências preservadas:** aprovação/merge independente do PR #35, execução física com operador humano para Antigravity 1 tela (`npm run acceptance:desktop:harness`) e Claude Code no Ubuntu, e bateria física no Windows.
+
+### Continuidade — blocos desktop e executor local (2026-11-21)
+
+Gustavo com Codex: continuação do PR #40 na branch `feat/verified-targets-v2`,
+com blocos desktop de até cinco ações, hash da observação, pré/pós-condições
+visuais, interrupção por `stop`, limites/auditoria preservados e configuração
+Ollama encaminhada pelo runner. Implementado, com validação pendente. O operador
+solicitou somente mudanças de código nesta rodada, sem executar testes. Commit
+com `[skip ci]` para preservar essa instrução também na publicação.
+Próxima ação após autorização de teste: revisar interrupções, falhas parciais,
+animações e precisão visual, depois medir latência. Estado em andamento.

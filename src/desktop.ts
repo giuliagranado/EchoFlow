@@ -1,3 +1,4 @@
+import { desktopBlockSchema, executeDesktopBlock, frameSha256 } from './desktop-blocks.js';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { appendFile, mkdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -5,34 +6,9 @@ import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { desktopSchema } from './desktop-schema.js';
+export { desktopSchema } from './desktop-schema.js';
 
-const keyName = z.string().refine(k => /^[a-zA-Z0-9]$/.test(k) || ['Enter','Tab','Escape','Backspace','Delete','Left','Up','Right','Down','Home','End','Control','Shift','Alt'].includes(k), 'Unsupported key');
-export const desktopSchema = z.object({
-  action: z.enum(['open','screenshot','move','click','double_click','right_click','type','key','scroll','drag','wait','close','stop','list_monitors','select_monitor','elements','click_mark']),
-  monitor: z.number().int().nonnegative().optional(),
-  toMonitor: z.number().int().nonnegative().optional(),
-  x: z.number().finite().nonnegative().optional(), y: z.number().finite().nonnegative().optional(),
-  toX: z.number().finite().nonnegative().optional(), toY: z.number().finite().nonnegative().optional(),
-  text: z.string().max(1000).optional(), keys: z.array(keyName).min(1).max(4).optional(),
-  dx: z.number().finite().min(-2000).max(2000).optional(), dy: z.number().finite().min(-2000).max(2000).optional(),
-  ms: z.number().int().min(0).max(5000).optional(),
-  window: z.string().max(200).refine(s => s.trim().length > 0, 'window must not be empty').optional(),
-  marks: z.boolean().optional(),
-  mark: z.number().int().positive().optional(),
-}).superRefine((a, ctx) => {
-  const required: string[] = ['move','click','double_click','right_click','drag'].includes(a.action) ? ['x','y'] : [];
-  if (a.action === 'drag') required.push('toX','toY');
-  if (a.action === 'select_monitor') required.push('monitor');
-  if (a.action === 'click_mark') required.push('mark');
-  if (a.toMonitor !== undefined && a.action !== 'drag') ctx.addIssue({ code: 'custom', path: ['toMonitor'], message: 'toMonitor is only valid for drag' });
-  if (a.mark !== undefined && a.action !== 'click_mark') ctx.addIssue({ code: 'custom', path: ['mark'], message: 'mark is only valid for click_mark' });
-  if (a.window !== undefined && a.action !== 'elements') ctx.addIssue({ code: 'custom', path: ['window'], message: 'window is only valid for elements' });
-  if (a.marks !== undefined && a.action !== 'screenshot' && a.action !== 'elements') ctx.addIssue({ code: 'custom', path: ['marks'], message: 'marks is only valid for screenshot and elements' });
-  if (a.action === 'type') required.push('text');
-  if (a.action === 'key') required.push('keys');
-  if (a.action === 'scroll' && a.dx === undefined && a.dy === undefined) required.push('dy');
-  for (const field of required) if (a[field as keyof typeof a] === undefined) ctx.addIssue({ code: 'custom', path: [field], message: `${a.action} requires ${field}` });
-});
 type Reply = { ok: boolean; image?: string; error?: string; [key: string]: unknown };
 
 function defaultDesktopWorker() {
@@ -236,7 +212,13 @@ export class DesktopSession {
         after = file;
         this.lastScreenshot = file;
       }
-      const reply: Reply = { ...rawReply, step: this.steps, durationMs, ...(after ? { screenshot: after } : {}) };
+      const reply: Reply = {
+        ...rawReply,
+        ...(typeof rawReply.image === 'string' ? { frameSha256: frameSha256(rawReply.image) } : {}),
+        step: this.steps,
+        durationMs,
+        ...(after ? { screenshot: after } : {}),
+      };
       if (this.auditDir) {
         const { image: _image, ...result } = reply;
         await this.audit(action, before, after, started, true, { result });
@@ -274,7 +256,7 @@ export function registerDesktop(server: McpServer) {
       return { isError: true, content: [{ type: 'text' as const, text: (error as Error).message }] };
     }
   });
-  if (process.env.ECHOFLOW_VERIFIED_TARGETS === '1') {
+  if (process.env.ECHOFLOW_VERIFIED_TARGETS === '1' || process.env.ECHOFLOW_DESKTOP_BATCH === '1') {
     server.registerTool('target_click', {
       description: 'Locate and click one visible target on the specified monitor of an already open session. Inspect the returned frame to verify the outcome.',
       inputSchema: z.object({ instruction: z.string().min(1).max(500), monitor: z.number().int().nonnegative() }),
@@ -295,10 +277,33 @@ export function registerDesktop(server: McpServer) {
         } };
         const outcome = await act({ client, instruction, monitor, capabilities: { code: false },
           provider: process.env.ECHOFLOW_GROUNDING_PROVIDER ?? 'ollama' });
-        return { content: [{ type: 'text' as const, text: JSON.stringify({ method: outcome.method, latencyMs: outcome.latencyMs }) },
+        return { content: [{ type: 'text' as const, text: JSON.stringify({ method: outcome.method, latencyMs: outcome.latencyMs, ...(lastImage ? { frameSha256: frameSha256(lastImage) } : {}) }) },
           ...(lastImage ? [{ type: 'image' as const, data: lastImage, mimeType: 'image/png' }] : [])] };
       } finally { resolvingTarget = false; }
     });
   }
-  return () => session.stop('MCP disconnected');
+  if (process.env.ECHOFLOW_DESKTOP_BATCH === '1') {
+    server.registerTool('desktop_steps', {
+      description: 'Execute 1–5 actions on one monitor after open. Use beforeSha256 from the last desktop observation. Each step needs a frame postcondition. Stops at the first mismatch. A frame change alone does not prove task success. Inspect the final frame before continuing or retrying.',
+      inputSchema: desktopBlockSchema,
+    }, async input => {
+      if (resolvingTarget) return { isError: true, content: [{ type: 'text' as const, text: 'Desktop is busy' }] };
+      resolvingTarget = true;
+      interrupted = false;
+      try {
+        const outcome = await executeDesktopBlock(input, async command => {
+          if (interrupted) throw new Error('Desktop block interrupted');
+          return session.execute(command);
+        });
+        const { last, ...report } = outcome;
+        return { isError: !outcome.ok, content: [
+          { type: 'text' as const, text: JSON.stringify({ ...report, frameSha256: last?.frameSha256 }) },
+          ...(last?.image ? [{ type: 'image' as const, mimeType: 'image/png', data: last.image }] : []),
+        ] };
+      } finally {
+        resolvingTarget = false;
+      }
+    });
+  }
+  return () => { interrupted = true; session.stop('MCP disconnected'); };
 }
