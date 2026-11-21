@@ -1,6 +1,7 @@
 import { spawn, execFileSync } from 'node:child_process';
+import { parseJsonlSafe } from './jsonl.mjs';
 import { once } from 'node:events';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
@@ -124,6 +125,7 @@ export function parseCliArgs(argv) {
 }
 
 export async function runHarnessGoal(options) {
+  const startedAt = performance.now();
   const harness = options.harness;
   const mode = options.mode ?? 'desktop';
   const goal = String(options.goal ?? '').trim();
@@ -179,7 +181,13 @@ export async function runHarnessGoal(options) {
   }
 
   const server = { command: process.execPath, args: [resolve(ROOT, 'dist/index.js')] };
-  const prompt = buildFreeformPrompt({ harness, mode, goal, criterion, monitor });
+  const verified = mode === 'desktop' && process.env.ECHOFLOW_VERIFIED_TARGETS === '1';
+  if (verified) {
+    env.ECHOFLOW_VERIFIED_TARGETS = '1';
+    env.ECHOFLOW_GROUNDING_PROVIDER = process.env.ECHOFLOW_GROUNDING_PROVIDER ?? 'ollama';
+  }
+  let prompt = buildFreeformPrompt({ harness, mode, goal, criterion, monitor });
+  if (verified) prompt += ' You may also use the EchoFlow target_click tool for single visible targets after open. Specify the monitor and verify the outcome before continuing.';
   await writeFile(resolve(outDir, 'prompt.txt'), prompt, 'utf8');
 
   const { command: bin } = resolveHarnessBinary(harness);
@@ -266,7 +274,7 @@ export async function runHarnessGoal(options) {
         '--mcp-config', mcpConfig,
         '--strict-mcp-config',
         '--tools', '',
-        '--allowedTools', allowedTool,
+        '--allowedTools', allowedTool, ...(verified ? ['mcp__echoflow__target_click'] : []),
         '--permission-mode', 'dontAsk',
         '--no-session-persistence',
         '--output-format', 'stream-json',
@@ -298,6 +306,19 @@ export async function runHarnessGoal(options) {
     if (fixture) await new Promise(r => fixture.close(r));
     await writeFile(resolve(outDir, 'events.jsonl'), output, 'utf8').catch(() => {});
     await writeFile(resolve(outDir, 'stderr.txt'), errors, 'utf8').catch(() => {});
+    try {
+      const entries = parseJsonlSafe(await readFile(resolve(auditDir, mode + '.jsonl'), 'utf8'))
+        .filter(r => Date.parse(r.timestamp) >= Date.parse(report.timestamp));
+      const firstClick = entries.find(r => ['click', 'click_mark'].includes(r.action?.action ?? r.action));
+      report.timing = {
+        toolCalls: entries.length,
+        toolDurationMs: entries.reduce((sum, r) => sum + (Number.isFinite(r.durationMs) ? r.durationMs : 0), 0),
+        firstClickAfterStartMs: firstClick ? Date.parse(firstClick.timestamp) - Date.parse(report.timestamp) : null,
+      };
+    } catch (error) {
+      report.timingError = error.message;
+    }
+    report.elapsedMs = Math.round(performance.now() - startedAt);
     await writeFile(resolve(outDir, 'report.json'), JSON.stringify(report, null, 2) + '\n', 'utf8').catch(() => {});
   }
 

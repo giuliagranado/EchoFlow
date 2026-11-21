@@ -373,10 +373,19 @@ export async function act({
     await rm(tempDir, { recursive: true, force: true });
   }
 
-  if (!Number.isInteger(located?.x) || !Number.isInteger(located?.y) || located.x < 0 || located.y < 0) {
+  if (!Number.isInteger(located?.x) || !Number.isInteger(located?.y) || located.x < 0 || located.y < 0 || located.x >= width || located.y >= height) {
     throw new Error(`Coordenadas inválidas do provedor de grounding: ${JSON.stringify(located)}`);
   }
 
+  if (monitor !== undefined) {
+    if (latestReport?.monitor !== monitor) throw new Error('Captura pertence a outro monitor');
+    const confirmation = parseDesktopReply(await client.callTool({
+      name: 'desktop', arguments: { action: 'screenshot', monitor },
+    }));
+    if (confirmation.report.monitor !== monitor || confirmation.imageBase64 !== latestImageBase64) {
+      throw new Error('A tela mudou durante a localização; observe novamente antes de clicar');
+    }
+  }
   const clickArgs = {
     action: 'click',
     x: located.x,

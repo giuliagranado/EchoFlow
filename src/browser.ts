@@ -14,10 +14,11 @@ export function registerBrowser(server: McpServer) {
   let auditSequence = 0;
   const close = async () => { await browser?.close(); browser = undefined; page = undefined; };
   server.registerTool('browser', {
-    description: 'Operate an isolated local fixture browser. Actions: open, fill, click, download, observe, close. Browser automation only, not OS input.',
-    inputSchema: { action: z.enum(['open', 'fill', 'click', 'download', 'observe', 'close']),
+    description: 'Operate an isolated local fixture browser. Actions: open, fill, click, download, observe, close. Use verified_steps for up to five click/fill steps with exact text/value postconditions. Stops on the first mismatch. Browser automation only, not OS input.',
+    inputSchema: { action: z.enum(['open', 'fill', 'click', 'download', 'observe', 'close', 'verified_steps']),
+      steps: z.array(z.object({ action: z.enum(['click', 'fill']), selector: z.string().min(1).max(200), text: z.string().max(2000).optional(), expect: z.object({ selector: z.string().min(1).max(200), kind: z.enum(['text', 'value']), equals: z.string().max(2000) }) })).min(1).max(5).optional(),
       selector: z.string().max(200).optional(), text: z.string().max(2000).optional() },
-  }, async ({ action, selector, text }) => {
+  }, async ({ action, selector, text, steps }) => {
     if (busy) return { isError: true, content: [{ type: 'text', text: 'Browser is busy' }] };
     busy = true;
     const started = Date.now();
@@ -33,6 +34,17 @@ export function registerBrowser(server: McpServer) {
       }
       if (!page) throw new Error('Call open first');
       let downloadReport = {};
+      if (action === 'verified_steps') {
+        if (!steps || steps.some(step => step.action === 'fill' && step.text === undefined)) throw new Error('Provide steps and text for every fill');
+        for (const [index, step] of steps.entries()) {
+          const target = page.locator(step.selector);
+          if (step.action === 'fill') await target.fill(step.text!);
+          else await target.click();
+          const observed = page.locator(step.expect.selector);
+          const actual = step.expect.kind === 'value' ? await observed.inputValue() : await observed.textContent();
+          if (actual !== step.expect.equals) throw new Error(`Step ${index + 1} acted but its postcondition failed; observe before retrying`);
+        }
+      }
       if (action === 'fill') {
         if (!selector || text === undefined) throw new Error('fill requires selector and text');
         await page.locator(selector).fill(text);
@@ -60,7 +72,7 @@ export function registerBrowser(server: McpServer) {
         const file = `${String(auditSequence++).padStart(3, '0')}-${action}.png`;
         await writeFile(resolve(dir, file), screenshot);
         await appendFile(resolve(dir, 'browser.jsonl'), JSON.stringify({ timestamp: new Date().toISOString(),
-          action: { action, selector, text }, state, durationMs: Date.now() - started, screenshot: file }) + '\n');
+          action: { action, selector, text, steps }, state, durationMs: Date.now() - started, screenshot: file }) + '\n');
       }
       return { structuredContent: state, content: [{ type: 'text', text: JSON.stringify(state) },
         { type: 'image', data: screenshot.toString('base64'), mimeType: 'image/png' }] };

@@ -28,6 +28,13 @@ test('browser MCP completes fixture, verifies download and reset, rejects invali
     assert.equal(audit[4].state.success, 'true');
     assert.equal(audit[6].state.value, '');
     assert.equal((await call({ action: 'fill' })).isError, true);
+    const fill = { action: 'fill', selector: '#message', text: 'EchoFlow OK',
+      expect: { selector: '#message', kind: 'value', equals: 'EchoFlow OK' } };
+    const submit = { action: 'click', selector: 'button[type=submit]',
+      expect: { selector: '#result', kind: 'text', equals: 'SUCESSO: EchoFlow OK' } };
+    assert.equal((await call({ action: 'verified_steps', steps: [{ ...fill, expect: { ...fill.expect, equals: 'unexpected' } }, submit] })).isError, true);
+    assert.equal((await call({ action: 'observe' })).structuredContent.success, 'false');
+    assert.equal((await call({ action: 'verified_steps', steps: [fill, submit] })).structuredContent.success, 'true');
     await call({ action: 'close' });
     assert.equal((await call({ action: 'observe' })).isError, true);
   } finally {

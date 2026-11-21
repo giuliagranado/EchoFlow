@@ -255,12 +255,18 @@ export class DesktopSession {
 
 export function registerDesktop(server: McpServer) {
   const session = new DesktopSession();
+  let resolvingTarget = false;
+  let interrupted = false;
   server.registerTool('desktop', {
     description: 'Always call action="open" first before list_monitors, select_monitor, or any other action; open requests consent on Ubuntu and returns the authorized monitors list and initial screenshot. Control the REAL Ubuntu or Windows desktop (opt-in ECHOFLOW_DESKTOP=1). Ubuntu uses a consented portal session; Windows uses win32-user32. Both backends support list_monitors and select_monitor (zero-based session ID), optional monitor per action, and toMonitor for drag destination. Coordinates are pixels of that monitor screenshot, never global desktop coordinates. Windows also supports elements (UI Automation elements of the foreground window or matching window title, max 200), marks: true on screenshot/elements (numbered boxes), and click_mark (clicks the center of mark from the last elements call). Each action returns a fresh screenshot with monitor metadata. Selecting/capturing a monitor does not focus its windows; click a field before typing. stop releases held inputs and disconnects. Session limit 5 minutes (ECHOFLOW_SESSION_MS) / 100 calls.',
     inputSchema: desktopSchema,
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
   }, async input => {
     try {
+      if (resolvingTarget) {
+        if (input.action !== 'stop' && input.action !== 'close') throw new Error('Target resolution in progress');
+        interrupted = true;
+      }
       const { image, ...report } = await session.execute(input);
       return { content: [{ type: 'text' as const, text: JSON.stringify(report) },
         ...(image ? [{ type: 'image' as const, mimeType: 'image/png', data: image }] : [])] };
@@ -268,5 +274,31 @@ export function registerDesktop(server: McpServer) {
       return { isError: true, content: [{ type: 'text' as const, text: (error as Error).message }] };
     }
   });
+  if (process.env.ECHOFLOW_VERIFIED_TARGETS === '1') {
+    server.registerTool('target_click', {
+      description: 'Locate and click one visible target on the specified monitor of an already open session. Inspect the returned frame to verify the outcome.',
+      inputSchema: z.object({ instruction: z.string().min(1).max(500), monitor: z.number().int().nonnegative() }),
+    }, async ({ instruction, monitor }) => {
+      if (resolvingTarget) throw new Error('Target resolution in progress');
+      resolvingTarget = true;
+      interrupted = false;
+      try {
+        const executorPath = '../scripts/executor/act.mjs';
+        const { act } = await import(executorPath);
+        let lastImage: string | undefined;
+        const client = { callTool: async (request: { arguments: unknown }) => {
+          if (interrupted) throw new Error('Target resolution interrupted');
+          const { image, ...report } = await session.execute(request.arguments);
+          lastImage = image;
+          return { content: [{ type: 'text', text: JSON.stringify(report) },
+            ...(image ? [{ type: 'image', data: image, mimeType: 'image/png' }] : [])] };
+        } };
+        const outcome = await act({ client, instruction, monitor, capabilities: { code: false },
+          provider: process.env.ECHOFLOW_GROUNDING_PROVIDER ?? 'ollama' });
+        return { content: [{ type: 'text' as const, text: JSON.stringify({ method: outcome.method, latencyMs: outcome.latencyMs }) },
+          ...(lastImage ? [{ type: 'image' as const, data: lastImage, mimeType: 'image/png' }] : [])] };
+      } finally { resolvingTarget = false; }
+    });
+  }
   return () => session.stop('MCP disconnected');
 }

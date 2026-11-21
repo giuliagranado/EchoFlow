@@ -515,6 +515,7 @@ function Extract-Elements($windowFilter) {
       }
     })
   }
+  $script:lastElementsWindowTitle = [string]$res.windowTitle
   $script:lastElements = $list
   $script:lastElementsMonitor = $script:selected
   $script:hasLastElements = $true
@@ -673,6 +674,16 @@ function Invoke-Action($a) {
     }
     [void](Select-Monitor $script:lastElementsMonitor)
     $targetEl = $script:lastElements[$markNum - 1]
+    $previousTitle = $script:lastElementsWindowTitle
+    $fresh = Extract-Elements $null
+    $matchesAtPoint = @($fresh.elements | Where-Object {
+      $_.automationId -ceq $targetEl.automationId -and $_.name -ceq $targetEl.name -and
+      $_.controlType -eq $targetEl.controlType -and $_.center.x -eq $targetEl.center.x -and
+      $_.center.y -eq $targetEl.center.y
+    })
+    if ($fresh.windowTitle -cne $previousTitle -or $matchesAtPoint.Count -ne 1) {
+      throw 'Target changed before click; inspect the foreground window again'
+    }
     Move-Pointer ([double]$targetEl.center.x) ([double]$targetEl.center.y)
     Send-Inputs @((New-MouseInput 0x0002))
     try {

@@ -410,3 +410,25 @@ test('act() falls back to vision when elements errors on Windows or returns ambi
   assert.equal(resB.result.y, 215);
   assert.deepEqual(dupClient.calls.map(c => c.arguments.action), ['elements', 'click']);
 });
+
+test('explicit second monitor requires a matching fresh frame before visual input', async () => {
+  const image = makeTestPngBase64(800, 600);
+  for (const scenario of ['stable', 'wrong-monitor', 'changed', 'outside']) {
+    let snapshots = 0;
+    const client = makeFakeDesktopClient(args => {
+      assert.equal(args.monitor, 1);
+      if (args.action === 'click') return { content: [{ type: 'text', text: '{"ok":true}' }] };
+      assert.equal(args.action, 'screenshot');
+      snapshots++;
+      return { content: [
+        { type: 'text', text: JSON.stringify({ monitor: scenario === 'wrong-monitor' ? 0 : 1, width: 800, height: 600 }) },
+        { type: 'image', data: scenario === 'changed' && snapshots === 2 ? makeTestPngBase64(801, 600) : image },
+      ] };
+    });
+    const result = act({ client, instruction: 'clique em Salvar', platform: 'linux', monitor: 1,
+      provider: { locate: async () => ({ x: scenario === 'outside' ? 800 : 400, y: 300 }) } });
+    if (scenario === 'stable') await result;
+    else await assert.rejects(result, /monitor|tela mudou|Coordenadas inválidas/);
+    assert.equal(client.calls.filter(c => c.arguments.action === 'click').length, Number(scenario === 'stable'));
+  }
+});

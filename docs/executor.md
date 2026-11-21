@@ -98,3 +98,23 @@ O roteador deste documento implementa a camada de decisão do executor híbrido 
 | `vision` — LFM3-VL-2B local (`lfm3-vl`) | 50/50 no dataset de grounding | 0,73 s | `0` | Prioridade 3 / fallback visual padrão |
 | `vision` — Claude Haiku 5.5 | 47/50 | 3,6 s | ≈ 0,002 | Fallback sem GPU/Ollama |
 | `vision` — Claude Sonnet 5.5 | 50/50 | 3,3 s | ≈ 0,039 | Referência PDF-23 |
+
+### Uso pelo app
+
+Inicie o app com `ECHOFLOW_VERIFIED_TARGETS=1` para oferecer ao harness a ferramenta
+`target_click` durante uma sessão desktop aberta. Ela recebe uma instrução e o ID
+do monitor, permite somente localização/clique e devolve a imagem posterior.
+A visão usa Ollama por padrão e precisa de um serviço local configurado. Configure
+`ECHOFLOW_GROUNDING_PROVIDER` para selecionar outro provedor. Na rota visual a
+segunda captura precisa ser idêntica à primeira: animações podem provocar abstenção.
+Ainda pode ocorrer mudança de tela entre a última captura e a injeção. O monitor
+selecionado não isola o teclado ou o foco de outras janelas da mesma sessão.
+
+No navegador isolado, a ação `verified_steps` aceita de um a cinco passos
+`fill` ou `click`, cada um com seletor e pós-condição
+`expect: {selector, kind: "text" | "value", equals}`. Uma divergência interrompe
+o bloco; observe a página antes de reenviar, pois os passos anteriores já ocorreram.
+
+Para comparar no dataset difícil imagem inteira, recorte ampliado e recorte
+com grade, use `node scripts/grounding/compare-regions.mjs datasets/grounding-hard/labels.jsonl ollama`.
+Cada linha da saída registra variante, acerto e tempo incluindo localização inicial.
