@@ -149,7 +149,36 @@ class MonitorsTest(unittest.TestCase):
 
     def test_capture_options_scale_jpeg_settle_and_dimensions(self):
         from io import BytesIO
-        from PIL import Image
+        try:
+            from PIL import Image
+            has_real_pil = True
+        except ImportError:
+            has_real_pil = False
+            fake_pil = types.ModuleType('PIL')
+            fake_image_mod = types.ModuleType('PIL.Image')
+
+            class _FakeImg:
+                def __init__(self, size):
+                    self.size = size
+                    self.mode = 'RGB'
+                def resize(self, new_size, _resample=None):
+                    return _FakeImg(new_size)
+                def convert(self, _mode):
+                    return self
+                def save(self, out_buf, format='PNG', quality=80):
+                    if format == 'JPEG':
+                        out_buf.write(b'\xff\xd8\xff\xe0FAKEJPEG' + f'{self.size[0]}x{self.size[1]}:q={quality}'.encode())
+                    else:
+                        out_buf.write(b'\x89PNG\r\n\x1a\n' + b'\0'*8 + struct.pack('>II', *self.size))
+
+            fake_image_mod.Resampling = types.SimpleNamespace(BILINEAR=2)
+            fake_image_mod.new = lambda _mode, size, color=None: _FakeImg(size)
+            fake_image_mod.open = lambda _bio: _FakeImg((1440, 900))
+            fake_pil.Image = fake_image_mod
+            Image = fake_image_mod
+            sys.modules['PIL'] = fake_pil
+            sys.modules['PIL.Image'] = fake_image_mod
+
         buf = BytesIO()
         Image.new('RGB', (1440, 900), color=(20, 40, 60)).save(buf, format='PNG')
         real_png = buf.getvalue()
@@ -170,9 +199,14 @@ class MonitorsTest(unittest.TestCase):
             self.assertEqual((opened['width'], opened['height']), (720, 450))
             self.assertEqual((opened['imageWidth'], opened['imageHeight']), (720, 450))
             self.assertEqual((opened['coordinateWidth'], opened['coordinateHeight']), (1440, 900))
-            decoded = Image.open(BytesIO(portal.base64.b64decode(opened['image'])))
-            self.assertEqual(decoded.format, 'JPEG')
-            self.assertEqual(decoded.size, (720, 450))
+            raw_out = portal.base64.b64decode(opened['image'])
+            if has_real_pil:
+                decoded = Image.open(BytesIO(raw_out))
+                self.assertEqual(decoded.format, 'JPEG')
+                self.assertEqual(decoded.size, (720, 450))
+            else:
+                self.assertTrue(raw_out.startswith(b'\xff\xd8\xff\xe0'))
+                self.assertIn(b'720x450:q=60', raw_out)
             d.close()
 
 if __name__=='__main__':unittest.main()
