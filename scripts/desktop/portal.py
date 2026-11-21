@@ -1,7 +1,9 @@
 """Ubuntu Wayland worker. JSON lines on stdin/stdout; no shell commands."""
 import base64
+from io import BytesIO
 import json
 import os
+import struct
 import sys
 import time
 import uuid
@@ -16,6 +18,59 @@ PATH = '/org/freedesktop/portal/desktop'
 RD = 'org.freedesktop.portal.RemoteDesktop'
 SC = 'org.freedesktop.portal.ScreenCast'
 
+BUTTONS = {'left': 272, 'right': 273, 'middle': 274}
+SPECIAL_KEYS = {
+    'enter': 0xff0d, 'tab': 0xff09, 'escape': 0xff1b, 'backspace': 0xff08,
+    'delete': 0xffff, 'left': 0xff51, 'up': 0xff52, 'right': 0xff53, 'down': 0xff54,
+    'home': 0xff50, 'end': 0xff57, 'control': 0xffe3, 'shift': 0xffe1, 'alt': 0xffe9,
+    'space': 0x0020, ' ': 0x0020,
+}
+
+def resolve_keysym(k, canonicalize=False):
+    if not isinstance(k, str):
+        raise ValueError(f'Unsupported key: {k}')
+    low = k.lower()
+    if low in SPECIAL_KEYS:
+        return SPECIAL_KEYS[low]
+    if len(k) == 1:
+        return ord(low if canonicalize else k)
+    raise ValueError(f'Unsupported key: {k}')
+
+def parse_capture_options(a, default_settle_ms=150):
+    fmt = a.get('format', 'png')
+    if fmt not in ('png', 'jpeg'):
+        raise ValueError('format must be png or jpeg')
+    quality = a.get('quality', 80)
+    if isinstance(quality, bool) or not isinstance(quality, int) or not 1 <= quality <= 100:
+        raise ValueError('quality must be an integer between 1 and 100')
+    scale = a.get('scale', 1.0)
+    if isinstance(scale, bool) or not isinstance(scale, (int, float)) or not 0 < scale <= 1:
+        raise ValueError('scale must be > 0 and <= 1')
+    settle_ms = a.get('settleMs', default_settle_ms)
+    if isinstance(settle_ms, bool) or not isinstance(settle_ms, int) or not 0 <= settle_ms <= 5000:
+        raise ValueError('settleMs must be an integer between 0 and 5000')
+    return fmt, quality, float(scale), settle_ms
+
+def encode_image(data, orig_w, orig_h, fmt='png', quality=80, scale=1.0):
+    if fmt == 'png' and scale == 1.0:
+        return data, orig_w, orig_h
+    from PIL import Image
+    img = Image.open(BytesIO(data))
+    out_w, out_h = orig_w, orig_h
+    if scale != 1.0:
+        out_w = max(1, int(round(orig_w * scale)))
+        out_h = max(1, int(round(orig_h * scale)))
+        if (out_w, out_h) != img.size:
+            img = img.resize((out_w, out_h), Image.Resampling.BILINEAR)
+    buf = BytesIO()
+    if fmt == 'jpeg':
+        if img.mode != 'RGB':
+            img = img.convert('RGB')
+        img.save(buf, format='JPEG', quality=quality)
+    else:
+        img.save(buf, format='PNG')
+    return buf.getvalue(), out_w, out_h
+
 class Desktop:
     def __init__(self):
         self.bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
@@ -23,6 +78,8 @@ class Desktop:
         self.monitors = []
         self.selected = 0
         self.fd = None
+        self.held_buttons = set()
+        self.held_keys = []
 
     def call(self, interface, method, signature, args, path=PATH):
         return self.bus.call_sync(BUS, path, interface, method, GLib.Variant(signature, args),
@@ -59,7 +116,7 @@ class Desktop:
             if GLib.MainContext.default().find_source_by_id(timer):
                 GLib.source_remove(timer)
 
-    def open(self, monitor_index=0):
+    def open(self, monitor_index=0, fmt='png', quality=80, scale=1.0, settle_ms=0):
         self.close()
         try:
             self.session = self.request(RD, 'CreateSession', '(a{sv})', [{
@@ -89,7 +146,9 @@ class Desktop:
                 monitor['sink'] = pipeline.get_by_name('frame')
                 pipeline.set_state(Gst.State.PLAYING)
             self.select(monitor_index)
-            return self.capture()
+            if settle_ms > 0:
+                time.sleep(settle_ms / 1000.0)
+            return self.capture(fmt=fmt, quality=quality, scale=scale)
         except Exception:
             self.close()
             raise
@@ -107,7 +166,7 @@ class Desktop:
                  'height': m['pixels'][1] if m['pixels'] else None}
                 for m in self.monitors]
 
-    def capture(self):
+    def capture(self, fmt='png', quality=80, scale=1.0):
         if not self.monitors:
             raise RuntimeError('Call open first')
         monitor = self.monitors[self.selected]
@@ -121,13 +180,17 @@ class Desktop:
         data = buf.extract_dup(0, buf.get_size())
         if len(data) < 24:
             raise RuntimeError('Invalid PNG frame from PipeWire')
-        import struct
         pixels = struct.unpack('>II', data[16:24])
         if monitor['pixels'] is not None and pixels != monitor['pixels']:
             raise RuntimeError('Monitor resolution changed; reopen the portal session')
         monitor['pixels'] = pixels
-        return {'image': base64.b64encode(data).decode(), 'width': pixels[0], 'height': pixels[1],
+        out_data, out_w, out_h = encode_image(data, pixels[0], pixels[1], fmt=fmt, quality=quality, scale=scale)
+        return {'image': base64.b64encode(out_data).decode(), 'width': out_w, 'height': out_h,
+                'imageWidth': out_w, 'imageHeight': out_h,
+                'coordinateWidth': pixels[0], 'coordinateHeight': pixels[1],
                 'logicalWidth': monitor['size'][0], 'logicalHeight': monitor['size'][1],
+                'scale': scale, 'format': fmt,
+                'mimeType': 'image/jpeg' if fmt == 'jpeg' else 'image/png',
                 'monitor': self.selected, 'monitors': self.metadata(),
                 'coordinateSpace': 'screenshot-pixels', 'backend': 'xdg-desktop-portal',
                 'grantedDevices': self.devices, 'inputGranted': self.devices & 3 == 3}
@@ -158,10 +221,26 @@ class Desktop:
     def key(self, sym, down):
         self.notify('NotifyKeyboardKeysym', 'iu', [sym, int(down)])
 
+    def release_inputs(self):
+        if self.session:
+            for sym in reversed(self.held_keys):
+                try:
+                    self.key(sym, False)
+                except Exception:
+                    pass
+            for btn in list(self.held_buttons):
+                try:
+                    self.notify('NotifyPointerButton', 'iu', [btn, 0])
+                except Exception:
+                    pass
+        self.held_keys.clear()
+        self.held_buttons.clear()
+
     def action(self, a):
         action = a['action']
         if action == 'open':
-            return self.open(a.get('monitor', 0))
+            fmt, quality, scale, settle_ms = parse_capture_options(a, default_settle_ms=0)
+            return self.open(a.get('monitor', 0), fmt=fmt, quality=quality, scale=scale, settle_ms=settle_ms)
         if action == 'close':
             self.close()
             return {'closed': True}
@@ -172,6 +251,7 @@ class Desktop:
             raise RuntimeError('elements/marks are implemented only on Windows (UI Automation); AT-SPI pending')
         if not self.monitors:
             raise RuntimeError('Call open first')
+        fmt, quality, scale, settle_ms = parse_capture_options(a, default_settle_ms=150)
         self.select(a.get('monitor', self.selected))
         if action not in ('screenshot', 'wait', 'list_monitors', 'select_monitor') and self.devices & 3 != 3:
             raise RuntimeError('Input permission not granted. Reopen and enable remote control in the Ubuntu dialog')
@@ -181,7 +261,20 @@ class Desktop:
             self.select(origin)
         if action in ('click', 'double_click', 'right_click', 'move', 'drag') or (action == 'scroll' and 'x' in a and 'y' in a):
             self.move(a['x'], a['y'])
-        if action in ('click', 'double_click', 'right_click', 'drag'):
+        if action == 'move_relative':
+            self.notify('NotifyPointerMotion', 'dd', [float(a['dx']), float(a['dy'])])
+        elif action in ('mouse_down', 'mouse_up'):
+            btn_name = a.get('button', 'left')
+            if btn_name not in BUTTONS:
+                raise ValueError(f'Unsupported button: {btn_name}')
+            btn = BUTTONS[btn_name]
+            down = action == 'mouse_down'
+            self.notify('NotifyPointerButton', 'iu', [btn, 1 if down else 0])
+            if down:
+                self.held_buttons.add(btn)
+            else:
+                self.held_buttons.discard(btn)
+        elif action in ('click', 'double_click', 'right_click', 'drag'):
             button = 273 if action == 'right_click' else 272
             for _ in range(2 if action == 'double_click' else 1):
                 self.notify('NotifyPointerButton', 'iu', [button, 1])
@@ -204,10 +297,7 @@ class Desktop:
                 self.key(sym, True)
                 self.key(sym, False)
         elif action == 'key':
-            keys = {'Enter': 0xff0d, 'Tab': 0xff09, 'Escape': 0xff1b, 'Backspace': 0xff08,
-                    'Delete': 0xffff, 'Left': 0xff51, 'Up': 0xff52, 'Right': 0xff53, 'Down': 0xff54,
-                    'Home': 0xff50, 'End': 0xff57, 'Control': 0xffe3, 'Shift': 0xffe1, 'Alt': 0xffe9}
-            symbols = [keys[k] if k in keys else ord(k) for k in a['keys']]
+            symbols = [resolve_keysym(k) for k in a['keys']]
             pressed = []
             try:
                 for sym in symbols:
@@ -216,6 +306,19 @@ class Desktop:
             finally:
                 for sym in reversed(pressed):
                     self.key(sym, False)
+        elif action in ('key_down', 'key_up'):
+            keys_list = a.get('keys')
+            if not isinstance(keys_list, list) or len(keys_list) != 1:
+                raise ValueError(f'{action} requires keys with exactly 1 key')
+            sym = resolve_keysym(keys_list[0], canonicalize=True)
+            down = action == 'key_down'
+            self.key(sym, down)
+            if down:
+                if sym not in self.held_keys:
+                    self.held_keys.append(sym)
+            else:
+                if sym in self.held_keys:
+                    self.held_keys.remove(sym)
         elif action == 'scroll':
             dx, dy = float(a.get('dx', 0)), float(a.get('dy', 0))
             self.call(RD, 'NotifyPointerAxis', '(oa{sv}dd)', (self.session, {'finish': GLib.Variant('b', True)}, dx, dy))
@@ -225,10 +328,12 @@ class Desktop:
                 self.notify('NotifyPointerAxisDiscrete', 'ui', [1, 1 if dx > 0 else -1])
         elif action == 'wait':
             time.sleep(a.get('ms', 250)/1000)
-        time.sleep(.15)
-        return self.capture()
+        if settle_ms > 0:
+            time.sleep(settle_ms / 1000.0)
+        return self.capture(fmt=fmt, quality=quality, scale=scale)
 
     def close(self):
+        self.release_inputs()
         for monitor in self.monitors:
             if monitor.get('pipeline'):
                 monitor['pipeline'].set_state(Gst.State.NULL)

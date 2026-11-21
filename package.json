@@ -50,7 +50,8 @@
     "multiapp:claude": "npm run build && node scripts/multiapp/run.mjs --harness claude",
     "multiapp:agy": "npm run build && node scripts/multiapp/run.mjs --harness agy",
     "app": "npm run build && node app/server.mjs",
-    "harness:run": "npm run build && node scripts/harness-run.mjs"
+    "harness:run": "npm run build && node scripts/harness-run.mjs",
+    "fast:run": "npm run build && node scripts/fast-run.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",

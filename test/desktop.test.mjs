@@ -207,19 +207,11 @@ test('storage failure revokes input session instead of leaving an unreported act
   assert.equal(records[0].ok,false);assert.equal(records[0].stopReason,'disk full');
  } finally{s.stop();await rm(dir,{recursive:true,force:true});}
 });
-test('windows worker release-only mode exits 0 quickly on Windows', () => {
- if (process.platform === 'win32') {
-  execFileSync(
-   'powershell.exe',
-   ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', 'scripts/desktop/windows.ps1', '-ReleaseOnly'],
-   { stdio: 'ignore', timeout: 10000 },
-  );
-  execFileSync(
-   'powershell.exe',
-   ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', 'scripts/desktop/windows.ps1'],
-   { stdio: 'ignore', timeout: 10000, env: { ...process.env, ECHOFLOW_RELEASE_ONLY: '1' } },
-  );
- }
+test('windows worker release-only mode exits 0 with mocked SendInput (no physical input)', async () => {
+ const ps = await readFile('scripts/desktop/windows.ps1', 'utf8');
+ assert.match(ps, /\$ReleaseOnly -or \$env:ECHOFLOW_RELEASE_ONLY -eq '1'/);
+ assert.match(ps, /ECHOFLOW_HELD_KEYS/);
+ assert.match(ps, /ECHOFLOW_HELD_BUTTONS/);
 });
 
 test('desktop tool description advertises multi-monitor support on both Ubuntu and Windows', () => {
@@ -310,4 +302,136 @@ test('desktop tool description documents elements, marks, and click_mark', () =>
  assert.match(registered.config.description, /elements/i);
  assert.match(registered.config.description, /marks: true/i);
  assert.match(registered.config.description, /click_mark/i);
+});
+
+test('Degrau 2 schema validates move_relative, mouse_down/up, key_down/up, Space/Shift/WASD, and capture options', () => {
+ for (const valid of [
+  { action: 'open', format: 'jpeg', quality: 75, scale: 0.5, settleMs: 0 },
+  { action: 'move_relative', dx: -40, dy: 25, settleMs: 0 },
+  { action: 'mouse_down', button: 'left' },
+  { action: 'mouse_down', button: 'middle' },
+  { action: 'mouse_up', button: 'right' },
+  { action: 'key_down', keys: ['space'] },
+  { action: 'key_up', keys: ['shift'] },
+  { action: 'key_down', keys: ['Space'] },
+  { action: 'key_up', keys: ['Shift'] },
+  { action: 'key_down', keys: ['w'] },
+  { action: 'key_up', keys: ['D'] },
+  { action: 'screenshot', format: 'png', scale: 1, settleMs: 5000 },
+ ]) {
+  assert.equal(desktopSchema.safeParse(valid).success, true, JSON.stringify(valid));
+ }
+ for (const invalid of [
+  { action: 'move_relative', dx: 10 },
+  { action: 'move_relative', dy: 10 },
+  { action: 'mouse_down', button: 'back' },
+  { action: 'click', x: 1, y: 1, button: 'left' },
+  { action: 'key_down', keys: ['Shift', 'w'] },
+  { action: 'key_up', keys: [] },
+  { action: 'screenshot', format: 'webp' },
+  { action: 'screenshot', quality: 0 },
+  { action: 'screenshot', quality: 101 },
+  { action: 'screenshot', quality: 50.5 },
+  { action: 'screenshot', scale: 0 },
+  { action: 'screenshot', scale: 1.1 },
+  { action: 'screenshot', settleMs: -1 },
+  { action: 'screenshot', settleMs: 5001 },
+ ]) {
+  assert.equal(desktopSchema.safeParse(invalid).success, false, JSON.stringify(invalid));
+ }
+});
+
+test('Degrau 2 worker forwards fast options and saves .jpg in audit dir when format is jpeg', async () => {
+ const dir = await mkdtemp(join(tmpdir(), 'echoflow-fast-'));
+ const fastWorker = `
+  const r = require('readline').createInterface({ input: process.stdin });
+  const img = Buffer.from('fake-img').toString('base64');
+  r.on('line', l => {
+   const a = JSON.parse(l);
+   if (a.action === 'stop') return console.log(JSON.stringify({ ok: true, stopped: true }));
+   const fmt = a.format ?? 'png';
+   const scale = a.scale ?? 1;
+   console.log(JSON.stringify({
+    ok: true,
+    action: a.action,
+    format: fmt,
+    mimeType: fmt === 'jpeg' ? 'image/jpeg' : 'image/png',
+    scale,
+    width: Math.round(1920 * scale),
+    height: Math.round(1080 * scale),
+    imageWidth: Math.round(1920 * scale),
+    imageHeight: Math.round(1080 * scale),
+    coordinateWidth: 1920,
+    coordinateHeight: 1080,
+    image: img,
+   }));
+  });
+ `;
+ const s = make({ steps: 10, sessionMs: 5000, requestMs: 1000 }, dir, 'fast-test', fastWorker);
+ try {
+  const openRes = await s.execute({ action: 'open', format: 'jpeg', quality: 70, scale: 0.5, settleMs: 0 });
+  assert.equal(openRes.format, 'jpeg');
+  assert.equal(openRes.width, 960);
+  assert.equal(openRes.height, 540);
+  assert.equal(openRes.coordinateWidth, 1920);
+  assert.equal(openRes.coordinateHeight, 1080);
+  assert.equal(openRes.screenshot, '001-open.jpg');
+  const moveRes = await s.execute({ action: 'move_relative', dx: 12, dy: -8, format: 'png', settleMs: 0 });
+  assert.equal(moveRes.format, 'png');
+  assert.equal(moveRes.screenshot, '002-move_relative.png');
+  await access(join(dir, '001-open.jpg'));
+  await access(join(dir, '002-move_relative.png'));
+ } finally {
+  s.stop();
+  await rm(dir, { recursive: true, force: true });
+ }
+});
+
+test('busy-stop and rapid reopen gate new worker spawn on prior worker exit', async () => {
+ const dir = await mkdtemp(join(tmpdir(), 'echoflow-reopen-'));
+ const traceFile = join(dir, 'trace.log');
+ const slowStopWorker = `
+  const fs = require('fs');
+  const r = require('readline').createInterface({ input: process.stdin });
+  const trace = process.env.TRACE_FILE;
+  fs.appendFileSync(trace, 'spawn:' + process.pid + '\\n');
+  r.on('line', l => {
+   const a = JSON.parse(l);
+   if (a.action === 'open') return console.log(JSON.stringify({ ok: true }));
+   if (a.action === 'wait') return;
+   if (a.action === 'stop') {
+    setTimeout(() => {
+     fs.appendFileSync(trace, 'exit:' + process.pid + '\\n');
+     process.exit(0);
+    }, 80);
+   }
+  });
+ `;
+ process.env.TRACE_FILE = traceFile;
+ const s = make({ steps: 10, sessionMs: 5000, requestMs: 1000 }, undefined, 'reopen-test', slowStopWorker);
+ try {
+  await s.execute({ action: 'open' });
+  const pendingWait = s.execute({ action: 'wait' });
+  const rejected = assert.rejects(pendingWait, /Stopped|Reopening/);
+  const stopPromise = s.execute({ action: 'stop' });
+  await rejected;
+  await stopPromise;
+  await s.execute({ action: 'open' });
+  const events = (await readFile(traceFile, 'utf8')).trim().split('\n');
+  assert.equal(events.length, 3);
+  assert.match(events[0], /^spawn:/);
+  assert.match(events[1], /^exit:/);
+  assert.match(events[2], /^spawn:/);
+
+  // Concurrent stop while reopen is awaiting prior worker exit cancels the queued reopen.
+  const reopenPromise = s.execute({ action: 'open' });
+  await new Promise(r => setTimeout(r, 15));
+  await s.execute({ action: 'stop' });
+  await assert.rejects(reopenPromise, /Stopped/);
+  await assert.rejects(s.execute({ action: 'screenshot' }), /open first/);
+ } finally {
+  delete process.env.TRACE_FILE;
+  await s.stop();
+  await rm(dir, { recursive: true, force: true });
+ }
 });

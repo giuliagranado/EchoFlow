@@ -56,6 +56,7 @@ namespace EchoFlowWin {
     [DllImport("user32.dll", SetLastError = true)] public static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
     // Built in C#: PowerShell assigns nested struct fields on a copy, which silently sends empty INPUTs.
     public static INPUT Mouse(uint flags, int data) { INPUT i = new INPUT(); i.type = 0; i.u.mi.dwFlags = flags; i.u.mi.mouseData = data; return i; }
+    public static INPUT MouseMove(int dx, int dy) { INPUT i = new INPUT(); i.type = 0; i.u.mi.dx = dx; i.u.mi.dy = dy; i.u.mi.dwFlags = 0x0001; return i; }
     public static INPUT Key(ushort vk, ushort scan, uint flags) { INPUT i = new INPUT(); i.type = 1; i.u.ki.wVk = vk; i.u.ki.wScan = scan; i.u.ki.dwFlags = flags; return i; }
   }
 }
@@ -64,6 +65,10 @@ namespace EchoFlowWin {
 
 function New-MouseInput([uint32]$flags, [int]$mouseData = 0) {
   return [EchoFlowWin.Native]::Mouse($flags, $mouseData)
+}
+
+function New-MouseMoveInput([int]$dx, [int]$dy) {
+  return [EchoFlowWin.Native]::MouseMove($dx, $dy)
 }
 
 function New-KeyInput([uint16]$vk, [uint16]$scan, [uint32]$flags) {
@@ -91,8 +96,53 @@ function Send-Inputs([EchoFlowWin.INPUT[]]$inputs, [bool]$ignoreFailure = $false
   }
 }
 
+$script:heldButtons = New-Object System.Collections.Generic.HashSet[string]
+$script:heldKeys = New-Object System.Collections.Generic.List[uint16]
+
+function Release-TrackedInputs {
+  $inputs = New-Object System.Collections.Generic.List[EchoFlowWin.INPUT]
+  for ($i = $script:heldKeys.Count - 1; $i -ge 0; $i--) {
+    $inputs.Add((New-KeyInput $script:heldKeys[$i] 0 0x0002))
+  }
+  foreach ($btn in $script:heldButtons) {
+    $upFlag = switch ($btn) {
+      'left' { [uint32]0x0004 }
+      'right' { [uint32]0x0010 }
+      'middle' { [uint32]0x0040 }
+      default { [uint32]0 }
+    }
+    if ($upFlag -ne 0) {
+      $inputs.Add((New-MouseInput $upFlag))
+    }
+  }
+  $script:heldKeys.Clear()
+  $script:heldButtons.Clear()
+  if ($inputs.Count -gt 0) {
+    Send-Inputs ([EchoFlowWin.INPUT[]]$inputs.ToArray()) $true
+  }
+}
+
+function Resolve-VirtualKey([string]$key) {
+  $map = @{
+    enter = 0x0D; tab = 0x09; escape = 0x1B; backspace = 0x08; delete = 0x2E
+    left = 0x25; up = 0x26; right = 0x27; down = 0x28; home = 0x24; end = 0x23
+    control = 0x11; shift = 0x10; alt = 0x12; space = 0x20; ' ' = 0x20
+  }
+  $lower = $key.ToLowerInvariant()
+  if ($map.ContainsKey($lower)) { return [uint16]$map[$lower] }
+  if ($key.Length -eq 1) {
+    $upper = $key.ToUpperInvariant()
+    $code = [int][char]$upper
+    if (($code -ge 48 -and $code -le 57) -or ($code -ge 65 -and $code -le 90)) {
+      return [uint16]$code
+    }
+  }
+  throw "Unsupported key: $key"
+}
+
 function Release-HeldInputs {
-  $inputs = [EchoFlowWin.INPUT[]]@(
+  $list = New-Object System.Collections.Generic.List[EchoFlowWin.INPUT]
+  foreach ($item in @(
     (New-KeyInput 0x11 0 0x0002), # VK_CONTROL
     (New-KeyInput 0xA2 0 0x0002), # VK_LCONTROL
     (New-KeyInput 0xA3 0 0x0003), # VK_RCONTROL (extended)
@@ -104,8 +154,33 @@ function Release-HeldInputs {
     (New-KeyInput 0xA5 0 0x0003), # VK_RMENU (extended)
     (New-MouseInput 0x0004),      # MOUSEEVENTF_LEFTUP
     (New-MouseInput 0x0010)       # MOUSEEVENTF_RIGHTUP
-  )
-  Send-Inputs $inputs $true
+  )) {
+    $list.Add($item)
+  }
+  if (-not [string]::IsNullOrWhiteSpace($env:ECHOFLOW_HELD_KEYS)) {
+    try {
+      foreach ($k in ($env:ECHOFLOW_HELD_KEYS | ConvertFrom-Json)) {
+        try {
+          $vk = Resolve-VirtualKey ([string]$k)
+          $list.Add((New-KeyInput $vk 0 0x0002))
+        } catch {}
+      }
+    } catch {}
+  }
+  if (-not [string]::IsNullOrWhiteSpace($env:ECHOFLOW_HELD_BUTTONS)) {
+    try {
+      foreach ($btn in ($env:ECHOFLOW_HELD_BUTTONS | ConvertFrom-Json)) {
+        $upFlag = switch ([string]$btn) {
+          'left' { [uint32]0x0004 }
+          'right' { [uint32]0x0010 }
+          'middle' { [uint32]0x0040 }
+          default { [uint32]0 }
+        }
+        if ($upFlag -ne 0) { $list.Add((New-MouseInput $upFlag)) }
+      }
+    } catch {}
+  }
+  Send-Inputs ([EchoFlowWin.INPUT[]]$list.ToArray()) $true
 }
 
 if ($ReleaseOnly -or $env:ECHOFLOW_RELEASE_ONLY -eq '1') {
@@ -131,6 +206,7 @@ if ($env:ECHOFLOW_WIN32_LIB_ONLY -ne '1') {
   }
 }
 
+if ($env:ECHOFLOW_WIN32_LIB_ONLY -ne '1') {
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 Add-Type -AssemblyName UIAutomationClient
@@ -390,6 +466,7 @@ namespace EchoFlowWin {
 }
 "@
 }
+}
 
 $script:opened = $false
 $script:monitors = @()
@@ -524,41 +601,73 @@ function Extract-Elements($windowFilter) {
   }
 }
 
-function Invoke-CaptureBitmap($m, [bool]$DrawMarks = $false) {
+function Invoke-CaptureBitmap($m, [bool]$DrawMarks = $false, [string]$Format = 'png', [int]$Quality = 80, [double]$Scale = 1.0) {
   $bmp = New-Object System.Drawing.Bitmap($m.width, $m.height)
   $g = [System.Drawing.Graphics]::FromImage($bmp)
+  $scaledBmp = $null
+  $sg = $null
   try {
     $g.CopyFromScreen($m.left, $m.top, 0, 0, (New-Object System.Drawing.Size($m.width, $m.height)))
     if ($DrawMarks) {
       Draw-Marks $g $script:lastElements $m.width $m.height
     }
+    $targetBmp = $bmp
+    if ($Scale -lt 1.0) {
+      $outW = [Math]::Max(1, [int][Math]::Round($m.width * $Scale))
+      $outH = [Math]::Max(1, [int][Math]::Round($m.height * $Scale))
+      $scaledBmp = New-Object System.Drawing.Bitmap($outW, $outH)
+      $sg = [System.Drawing.Graphics]::FromImage($scaledBmp)
+      $sg.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::Bilinear
+      $sg.DrawImage($bmp, 0, 0, $outW, $outH)
+      $targetBmp = $scaledBmp
+    }
     $ms = New-Object System.IO.MemoryStream
     try {
-      $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
+      if ($Format -eq 'jpeg') {
+        $codec = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' } | Select-Object -First 1
+        $encParams = New-Object System.Drawing.Imaging.EncoderParameters(1)
+        $encParams.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter([System.Drawing.Imaging.Encoder]::Quality, [long]$Quality)
+        $targetBmp.Save($ms, $codec, $encParams)
+        $encParams.Dispose()
+      } else {
+        $targetBmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
+      }
       $b64 = [Convert]::ToBase64String($ms.ToArray())
     } finally {
       $ms.Dispose()
     }
   } finally {
+    if ($null -ne $sg) { $sg.Dispose() }
+    if ($null -ne $scaledBmp) { $scaledBmp.Dispose() }
     $g.Dispose()
     $bmp.Dispose()
   }
   return $b64
 }
 
-function Capture-Screen([bool]$DrawMarks = $false) {
+function Capture-Screen([bool]$DrawMarks = $false, [string]$Format = 'png', [int]$Quality = 80, [double]$Scale = 1.0) {
   if (-not $script:opened -or $script:monitors.Count -eq 0) {
     throw 'Call open first'
   }
   $m = $script:monitors[$script:selected]
-  $b64 = Invoke-CaptureBitmap $m $DrawMarks
+  $b64 = Invoke-CaptureBitmap $m $DrawMarks $Format $Quality $Scale
+  $outW = if ($Scale -lt 1.0) { [Math]::Max(1, [int][Math]::Round($m.width * $Scale)) } else { $m.width }
+  $outH = if ($Scale -lt 1.0) { [Math]::Max(1, [int][Math]::Round($m.height * $Scale)) } else { $m.height }
+  $mime = if ($Format -eq 'jpeg') { 'image/jpeg' } else { 'image/png' }
   return @{
     ok = $true
     image = $b64
-    width = $m.width
-    height = $m.height
+    width = $outW
+    height = $outH
+    imageWidth = $outW
+    imageHeight = $outH
+    coordinateWidth = $m.width
+    coordinateHeight = $m.height
     logicalWidth = $m.width
     logicalHeight = $m.height
+    scale = $Scale
+    format = $Format
+    mimeType = $mime
     monitor = $script:selected
     monitors = (Get-MonitorsMetadata)
     coordinateSpace = 'screenshot-pixels'
@@ -598,23 +707,6 @@ function Send-UnicodeChar([char]$ch) {
   Send-Inputs $inputs
 }
 
-function Resolve-VirtualKey([string]$key) {
-  $map = @{
-    Enter = 0x0D; Tab = 0x09; Escape = 0x1B; Backspace = 0x08; Delete = 0x2E
-    Left = 0x25; Up = 0x26; Right = 0x27; Down = 0x28; Home = 0x24; End = 0x23
-    Control = 0x11; Shift = 0x10; Alt = 0x12
-  }
-  if ($map.ContainsKey($key)) { return [uint16]$map[$key] }
-  if ($key.Length -eq 1) {
-    $upper = $key.ToUpperInvariant()
-    $code = [int][char]$upper
-    if (($code -ge 48 -and $code -le 57) -or ($code -ge 65 -and $code -le 90)) {
-      return [uint16]$code
-    }
-  }
-  throw "Unsupported key: $key"
-}
-
 function Write-Reply([hashtable]$payload) {
   $image = $null
   if ($payload.ContainsKey('image')) {
@@ -629,9 +721,30 @@ function Write-Reply([hashtable]$payload) {
   [Console]::Out.Flush()
 }
 
+function Resolve-CaptureOptions($a, [int]$defaultSettleMs = 150) {
+  $fmt = if ($null -ne $a.format) { [string]$a.format } else { 'png' }
+  if ($fmt -ne 'png' -and $fmt -ne 'jpeg') {
+    throw 'format must be png or jpeg'
+  }
+  $quality = if ($null -ne $a.quality) { [int]$a.quality } else { 80 }
+  if ($quality -lt 1 -or $quality -gt 100) {
+    throw 'quality must be between 1 and 100'
+  }
+  $scale = if ($null -ne $a.scale) { [double]$a.scale } else { 1.0 }
+  if ($scale -le 0 -or $scale -gt 1.0) {
+    throw 'scale must be > 0 and <= 1'
+  }
+  $settleMs = if ($null -ne $a.settleMs) { [int]$a.settleMs } else { $defaultSettleMs }
+  if ($settleMs -lt 0 -or $settleMs -gt 5000) {
+    throw 'settleMs must be between 0 and 5000'
+  }
+  return @{ format = $fmt; quality = $quality; scale = $scale; settleMs = $settleMs }
+}
+
 function Invoke-Action($a) {
   $act = [string]$a.action
   if ($act -eq 'open') {
+    $cap = Resolve-CaptureOptions $a 0
     Initialize-Monitors
     $script:opened = $true
     $script:lastElements = @()
@@ -639,9 +752,11 @@ function Invoke-Action($a) {
     $script:hasLastElements = $false
     $initialMonitor = if ($null -ne $a.monitor) { $a.monitor } else { 0 }
     [void](Select-Monitor $initialMonitor)
-    return Capture-Screen
+    if ($cap.settleMs -gt 0) { Start-Sleep -Milliseconds $cap.settleMs }
+    return Capture-Screen $false $cap.format $cap.quality $cap.scale
   }
   if ($act -eq 'close' -or $act -eq 'stop') {
+    Release-TrackedInputs
     if ($act -eq 'stop') { Release-HeldInputs }
     $script:opened = $false
     $script:monitors = @()
@@ -657,6 +772,7 @@ function Invoke-Action($a) {
   if (-not $script:opened) {
     throw 'Call open first'
   }
+  $cap = Resolve-CaptureOptions $a 150
   if ($act -eq 'click_mark') {
     if ($null -eq $a.mark) {
       throw 'click_mark requires mark'
@@ -680,28 +796,30 @@ function Invoke-Action($a) {
     } finally {
       Send-Inputs @((New-MouseInput 0x0004))
     }
-    Start-Sleep -Milliseconds 150
-    return Capture-Screen
+    if ($cap.settleMs -gt 0) { Start-Sleep -Milliseconds $cap.settleMs }
+    return Capture-Screen $false $cap.format $cap.quality $cap.scale
   }
   if ($act -eq 'select_monitor') {
     if ($null -eq $a.monitor) {
       throw 'select_monitor requires monitor'
     }
     [void](Select-Monitor $a.monitor)
-    Start-Sleep -Milliseconds 150
-    return Capture-Screen
+    if ($cap.settleMs -gt 0) { Start-Sleep -Milliseconds $cap.settleMs }
+    return Capture-Screen $false $cap.format $cap.quality $cap.scale
   } elseif ($null -ne $a.monitor) {
     [void](Select-Monitor $a.monitor)
   }
   if ($act -eq 'list_monitors') {
-    Start-Sleep -Milliseconds 150
-    return Capture-Screen
+    if ($cap.settleMs -gt 0) { Start-Sleep -Milliseconds $cap.settleMs }
+    return Capture-Screen $false $cap.format $cap.quality $cap.scale
   }
   if ($act -eq 'elements') {
+    $elCap = Resolve-CaptureOptions $a 0
     $winFilter = if ($null -ne $a.window) { [string]$a.window } else { $null }
     $drawMarks = ($null -ne $a.marks -and [bool]$a.marks)
     $extracted = Extract-Elements $winFilter
-    $reply = Capture-Screen $drawMarks
+    if ($elCap.settleMs -gt 0) { Start-Sleep -Milliseconds $elCap.settleMs }
+    $reply = Capture-Screen $drawMarks $elCap.format $elCap.quality $elCap.scale
     $reply['elements'] = $extracted.elements
     $reply['elementsCount'] = $extracted.elements.Count
     $reply['windowTitle'] = $extracted.windowTitle
@@ -712,8 +830,8 @@ function Invoke-Action($a) {
     if ($drawMarks -and (-not $script:hasLastElements -or $script:lastElementsMonitor -ne $script:selected)) {
       [void](Extract-Elements $null)
     }
-    Start-Sleep -Milliseconds 150
-    return Capture-Screen $drawMarks
+    if ($cap.settleMs -gt 0) { Start-Sleep -Milliseconds $cap.settleMs }
+    return Capture-Screen $drawMarks $cap.format $cap.quality $cap.scale
   }
   $origin = $script:selected
   $dest = $origin
@@ -726,7 +844,30 @@ function Invoke-Action($a) {
   if ($act -in @('click', 'double_click', 'right_click', 'move', 'drag') -or ($act -eq 'scroll' -and $null -ne $a.x -and $null -ne $a.y)) {
     Move-Pointer ([double]$a.x) ([double]$a.y)
   }
-  if ($act -in @('click', 'double_click', 'right_click', 'drag')) {
+  if ($act -eq 'move_relative') {
+    if ($null -eq $a.dx -or $null -eq $a.dy) {
+      throw 'move_relative requires dx and dy'
+    }
+    $dx = [int][Math]::Round([double]$a.dx)
+    $dy = [int][Math]::Round([double]$a.dy)
+    Send-Inputs @((New-MouseMoveInput $dx $dy))
+  } elseif ($act -in @('mouse_down', 'mouse_up')) {
+    $btn = if ($null -ne $a.button) { [string]$a.button } else { 'left' }
+    $flags = switch ($btn) {
+      'left' { @([uint32]0x0002, [uint32]0x0004) }
+      'right' { @([uint32]0x0008, [uint32]0x0010) }
+      'middle' { @([uint32]0x0020, [uint32]0x0040) }
+      default { throw "Unsupported button: $btn" }
+    }
+    $isDown = ($act -eq 'mouse_down')
+    $flag = if ($isDown) { $flags[0] } else { $flags[1] }
+    Send-Inputs @((New-MouseInput $flag))
+    if ($isDown) {
+      [void]$script:heldButtons.Add($btn)
+    } else {
+      [void]$script:heldButtons.Remove($btn)
+    }
+  } elseif ($act -in @('click', 'double_click', 'right_click', 'drag')) {
     $downFlag = if ($act -eq 'right_click') { [uint32]0x0008 } else { [uint32]0x0002 }
     $upFlag = if ($act -eq 'right_click') { [uint32]0x0010 } else { [uint32]0x0004 }
     $count = if ($act -eq 'double_click') { 2 } else { 1 }
@@ -766,6 +907,21 @@ function Invoke-Action($a) {
         Send-Inputs @((New-KeyInput $pressed[$i] 0 2))
       }
     }
+  } elseif ($act -in @('key_down', 'key_up')) {
+    if ($null -eq $a.keys -or $a.keys.Count -ne 1) {
+      throw "$act requires keys with exactly 1 key"
+    }
+    $vk = Resolve-VirtualKey ([string]$a.keys[0])
+    $isDown = ($act -eq 'key_down')
+    $flag = if ($isDown) { [uint32]0 } else { [uint32]2 }
+    Send-Inputs @((New-KeyInput $vk 0 $flag))
+    if ($isDown) {
+      if (-not $script:heldKeys.Contains($vk)) {
+        $script:heldKeys.Add($vk)
+      }
+    } else {
+      [void]$script:heldKeys.Remove($vk)
+    }
   } elseif ($act -eq 'scroll') {
     $dx = if ($null -ne $a.dx) { [int][Math]::Round([double]$a.dx) } else { 0 }
     $dy = if ($null -ne $a.dy) { [int][Math]::Round([double]$a.dy) } else { 0 }
@@ -779,26 +935,31 @@ function Invoke-Action($a) {
     $ms = if ($null -ne $a.ms) { [int]$a.ms } else { 250 }
     Start-Sleep -Milliseconds $ms
   }
-  Start-Sleep -Milliseconds 150
-  return Capture-Screen
+  if ($cap.settleMs -gt 0) { Start-Sleep -Milliseconds $cap.settleMs }
+  return Capture-Screen $false $cap.format $cap.quality $cap.scale
 }
 
 if ($MyInvocation.InvocationName -ne '.' -and $env:ECHOFLOW_WIN32_LIB_ONLY -ne '1') {
-  while ($null -ne ($line = [Console]::In.ReadLine())) {
-    if ([string]::IsNullOrWhiteSpace($line)) { continue }
-    try {
-      $cmd = $line | ConvertFrom-Json
-      $reply = Invoke-Action $cmd
-      Write-Reply $reply
-      if ([string]$cmd.action -eq 'stop') { break }
-    } catch {
-      $script:opened = $false
-      $script:monitors = @()
-      $script:selected = 0
-      $script:lastElements = @()
-      $script:lastElementsMonitor = $null
-      $script:hasLastElements = $false
-      Write-Reply @{ ok = $false; error = $_.Exception.Message; dpiAwareness = $script:dpiAwareness }
+  try {
+    while ($null -ne ($line = [Console]::In.ReadLine())) {
+      if ([string]::IsNullOrWhiteSpace($line)) { continue }
+      try {
+        $cmd = $line | ConvertFrom-Json
+        $reply = Invoke-Action $cmd
+        Write-Reply $reply
+        if ([string]$cmd.action -eq 'stop') { break }
+      } catch {
+        Release-TrackedInputs
+        $script:opened = $false
+        $script:monitors = @()
+        $script:selected = 0
+        $script:lastElements = @()
+        $script:lastElementsMonitor = $null
+        $script:hasLastElements = $false
+        Write-Reply @{ ok = $false; error = $_.Exception.Message; dpiAwareness = $script:dpiAwareness }
+      }
     }
+  } finally {
+    Release-TrackedInputs
   }
 }

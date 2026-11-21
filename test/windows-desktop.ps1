@@ -59,12 +59,21 @@ function Invoke-SetCursorPos([int]$x, [int]$y) {
 
 function Invoke-SendInput([uint32]$count, [EchoFlowWin.INPUT[]]$inputs, [int]$size) {
   $events = @($inputs | ForEach-Object {
-    @{
-      type = [int]$_.type
-      mouseFlags = [int]$_.u.mi.dwFlags
-      vk = [int]$_.u.ki.wVk
-      scan = [int]$_.u.ki.wScan
-      keyFlags = [int]$_.u.ki.dwFlags
+    if ($_.type -eq 0) {
+      @{
+        type = 0
+        mouseFlags = [int]$_.u.mi.dwFlags
+        dx = [int]$_.u.mi.dx
+        dy = [int]$_.u.mi.dy
+        mouseData = [int]$_.u.mi.mouseData
+      }
+    } else {
+      @{
+        type = [int]$_.type
+        vk = [int]$_.u.ki.wVk
+        scan = [int]$_.u.ki.wScan
+        keyFlags = [uint32]$_.u.ki.dwFlags
+      }
     }
   })
   $script:sendInputCalls.Add(@{ count = [int]$count; size = $size; events = $events })
@@ -164,4 +173,44 @@ Assert-Equal $script:sendInputCalls.Count 1 'Release-HeldInputs called once on s
 Assert-Equal $script:sendInputCalls[0].count 11 'Release-HeldInputs releases all 11 modifier/mouse inputs'
 Assert-Throws { Invoke-Action ([pscustomobject]@{ action = 'screenshot' }) } 'Call open first' 'post-stop action rejected'
 
-Write-Host 'windows-desktop.ps1 unit tests passed (6/6)'
+# 7. Degrau 2: move_relative, mouse_down/up, key_down/up, tracked release, and capture options
+Reset-Mocks
+$openFast = Invoke-Action ([pscustomobject]@{ action = 'open'; format = 'jpeg'; quality = 65; scale = 0.5; settleMs = 0 })
+Assert-Equal $openFast.format 'jpeg' 'open honors jpeg format'
+Assert-Equal $openFast.mimeType 'image/jpeg' 'open returns jpeg mimeType'
+Assert-Equal $openFast.width 960 'open returns scaled image width'
+Assert-Equal $openFast.height 540 'open returns scaled image height'
+Assert-Equal $openFast.imageWidth 960 'open returns imageWidth'
+Assert-Equal $openFast.imageHeight 540 'open returns imageHeight'
+Assert-Equal $openFast.coordinateWidth 1920 'open returns original coordinateWidth'
+Assert-Equal $openFast.coordinateHeight 1080 'open returns original coordinateHeight'
+
+$script:sendInputCalls.Clear()
+[void](Invoke-Action ([pscustomobject]@{ action = 'move_relative'; dx = 25; dy = -15; settleMs = 0 }))
+Assert-Equal $script:sendInputCalls[-1].events[0].mouseFlags 0x0001 'move_relative sends MOUSEEVENTF_MOVE'
+
+$script:sendInputCalls.Clear()
+[void](Invoke-Action ([pscustomobject]@{ action = 'mouse_down'; button = 'middle'; settleMs = 0 }))
+Assert-Equal $script:sendInputCalls[-1].events[0].mouseFlags 0x0020 'mouse_down middle sends MIDDLEDOWN'
+[void](Invoke-Action ([pscustomobject]@{ action = 'mouse_down'; button = 'right'; settleMs = 0 }))
+Assert-Equal $script:sendInputCalls[-1].events[0].mouseFlags 0x0008 'mouse_down right sends RIGHTDOWN'
+[void](Invoke-Action ([pscustomobject]@{ action = 'mouse_up'; button = 'right'; settleMs = 0 }))
+Assert-Equal $script:sendInputCalls[-1].events[0].mouseFlags 0x0010 'mouse_up right sends RIGHTUP'
+
+[void](Invoke-Action ([pscustomobject]@{ action = 'key_down'; keys = @('space'); settleMs = 0 }))
+Assert-Equal $script:sendInputCalls[-1].events[0].vk 0x20 'key_down space sends VK_SPACE'
+[void](Invoke-Action ([pscustomobject]@{ action = 'key_down'; keys = @('shift'); settleMs = 0 }))
+Assert-Equal $script:sendInputCalls[-1].events[0].vk 0x10 'key_down shift sends VK_SHIFT'
+Assert-Equal $script:sendInputCalls[-1].events[0].keyFlags 0 'key_down shift sends keyFlags 0'
+[void](Invoke-Action ([pscustomobject]@{ action = 'key_up'; keys = @('Shift'); settleMs = 0 }))
+Assert-Equal $script:sendInputCalls[-1].events[0].vk 0x10 'key_up Shift sends VK_SHIFT'
+Assert-Equal $script:sendInputCalls[-1].events[0].keyFlags 2 'key_up Shift sends KEYEVENTF_KEYUP'
+[void](Invoke-Action ([pscustomobject]@{ action = 'key_down'; keys = @('w'); settleMs = 0 }))
+Assert-Equal $script:sendInputCalls[-1].events[0].vk 0x57 'key_down w sends VK_W'
+
+$script:sendInputCalls.Clear()
+[void](Invoke-Action ([pscustomobject]@{ action = 'close' }))
+Assert-Equal $script:sendInputCalls.Count 1 'close releases remaining tracked inputs'
+Assert-Equal $script:sendInputCalls[0].count 3 'close releases w, space, and middle mouse button (not already-released Shift/right)'
+
+Write-Host 'windows-desktop.ps1 unit tests passed (7/7)'

@@ -6,30 +6,39 @@ import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 
-const keyName = z.string().refine(k => /^[a-zA-Z0-9]$/.test(k) || ['Enter','Tab','Escape','Backspace','Delete','Left','Up','Right','Down','Home','End','Control','Shift','Alt'].includes(k), 'Unsupported key');
+const NAMED_KEYS = ['enter','tab','escape','backspace','delete','left','up','right','down','home','end','control','shift','alt','space'];
+const keyName = z.string().refine(k => /^[a-zA-Z0-9 ]$/.test(k) || NAMED_KEYS.includes(k.toLowerCase()), 'Unsupported key');
 export const desktopSchema = z.object({
-  action: z.enum(['open','screenshot','move','click','double_click','right_click','type','key','scroll','drag','wait','close','stop','list_monitors','select_monitor','elements','click_mark']),
+  action: z.enum(['open','screenshot','move','move_relative','click','double_click','right_click','mouse_down','mouse_up','type','key','key_down','key_up','scroll','drag','wait','close','stop','list_monitors','select_monitor','elements','click_mark']),
   monitor: z.number().int().nonnegative().optional(),
   toMonitor: z.number().int().nonnegative().optional(),
   x: z.number().finite().nonnegative().optional(), y: z.number().finite().nonnegative().optional(),
   toX: z.number().finite().nonnegative().optional(), toY: z.number().finite().nonnegative().optional(),
+  button: z.enum(['left','middle','right']).optional(),
   text: z.string().max(1000).optional(), keys: z.array(keyName).min(1).max(4).optional(),
   dx: z.number().finite().min(-2000).max(2000).optional(), dy: z.number().finite().min(-2000).max(2000).optional(),
   ms: z.number().int().min(0).max(5000).optional(),
+  format: z.enum(['png','jpeg']).optional(),
+  quality: z.number().int().min(1).max(100).optional(),
+  scale: z.number().finite().gt(0).max(1).optional(),
+  settleMs: z.number().int().min(0).max(5000).optional(),
   window: z.string().max(200).refine(s => s.trim().length > 0, 'window must not be empty').optional(),
   marks: z.boolean().optional(),
   mark: z.number().int().positive().optional(),
 }).superRefine((a, ctx) => {
   const required: string[] = ['move','click','double_click','right_click','drag'].includes(a.action) ? ['x','y'] : [];
   if (a.action === 'drag') required.push('toX','toY');
+  if (a.action === 'move_relative') required.push('dx','dy');
   if (a.action === 'select_monitor') required.push('monitor');
   if (a.action === 'click_mark') required.push('mark');
   if (a.toMonitor !== undefined && a.action !== 'drag') ctx.addIssue({ code: 'custom', path: ['toMonitor'], message: 'toMonitor is only valid for drag' });
+  if (a.button !== undefined && a.action !== 'mouse_down' && a.action !== 'mouse_up') ctx.addIssue({ code: 'custom', path: ['button'], message: 'button is only valid for mouse_down and mouse_up' });
   if (a.mark !== undefined && a.action !== 'click_mark') ctx.addIssue({ code: 'custom', path: ['mark'], message: 'mark is only valid for click_mark' });
   if (a.window !== undefined && a.action !== 'elements') ctx.addIssue({ code: 'custom', path: ['window'], message: 'window is only valid for elements' });
   if (a.marks !== undefined && a.action !== 'screenshot' && a.action !== 'elements') ctx.addIssue({ code: 'custom', path: ['marks'], message: 'marks is only valid for screenshot and elements' });
   if (a.action === 'type') required.push('text');
-  if (a.action === 'key') required.push('keys');
+  if (a.action === 'key' || a.action === 'key_down' || a.action === 'key_up') required.push('keys');
+  if ((a.action === 'key_down' || a.action === 'key_up') && a.keys && a.keys.length !== 1) ctx.addIssue({ code: 'custom', path: ['keys'], message: `${a.action} requires keys with exactly 1 key` });
   if (a.action === 'scroll' && a.dx === undefined && a.dy === undefined) required.push('dy');
   for (const field of required) if (a[field as keyof typeof a] === undefined) ctx.addIssue({ code: 'custom', path: [field], message: `${a.action} requires ${field}` });
 });
@@ -72,6 +81,9 @@ export class DesktopSession {
   private stopReason = 'Not started';
   private auditSeq = 0;
   private lastScreenshot: string | null = null;
+  private heldKeys = new Set<string>();
+  private heldButtons = new Set<string>();
+  private closingPromise: Promise<void> | null = null;
   constructor(
     private command = defaultDesktopWorker().command,
     private args = defaultDesktopWorker().args,
@@ -81,7 +93,7 @@ export class DesktopSession {
     private writeScreenshot: typeof writeFile = writeFile,
   ) {}
 
-  stop(reason = 'Stopped by caller') {
+  stop(reason = 'Stopped by caller'): Promise<void> {
     this.generation++;
     this.stopped = true;
     this.stopReason = reason;
@@ -89,38 +101,84 @@ export class DesktopSession {
     const pending = this.pending;
     this.pending = undefined;
     if (pending) { clearTimeout(pending.timer); pending.reject(new Error(reason)); }
-    // Give the worker a brief chance to release held inputs/sessions before SIGKILL.
     const child = this.child;
     this.child = undefined;
-    if (child) {
+    const heldKeys = [...this.heldKeys];
+    const heldButtons = [...this.heldButtons];
+    this.heldKeys.clear();
+    this.heldButtons.clear();
+    if (!child) {
+      return this.closingPromise ?? Promise.resolve();
+    }
+    const prevClosing = this.closingPromise ?? Promise.resolve();
+    const shutdown = (async () => {
+      await prevClosing;
+      let gracefulConfirmed = false;
+      const exitPromise = new Promise<number | null>(resolveExit => {
+        if (child.exitCode !== null || child.signalCode !== null) {
+          resolveExit(child.exitCode);
+          return;
+        }
+        child.once('exit', code => resolveExit(code));
+      });
       try {
         if (child.stdin?.writable) {
           child.stdin.write('{"action":"stop"}\n');
           child.stdin.end();
         }
       } catch {}
-      const killTimer = setTimeout(() => {
+      const exitCode = await Promise.race([
+        exitPromise,
+        new Promise<'timeout'>(r => {
+          const t = setTimeout(() => r('timeout'), 250);
+          t.unref?.();
+        }),
+      ]);
+      if (exitCode === 0) {
+        gracefulConfirmed = true;
+      } else {
         try { child.kill('SIGKILL'); } catch {}
-      }, 50);
-      killTimer.unref?.();
-      child.once?.('exit', () => clearTimeout(killTimer));
-      if (process.platform === 'win32') {
+        await Promise.race([
+          exitPromise,
+          new Promise<void>(r => {
+            const t = setTimeout(r, 200);
+            t.unref?.();
+          }),
+        ]);
+      }
+      if (!gracefulConfirmed && process.platform === 'win32') {
         const winWorker = defaultDesktopWorker();
         if (this.command === winWorker.command && this.args.length === winWorker.args.length && this.args.every((arg, i) => arg === winWorker.args[i])) {
-          try {
-            const release = spawn(this.command, [...this.args, '-ReleaseOnly'], {
-              detached: true,
-              stdio: 'ignore',
-              windowsHide: true,
-            });
-            release.on('error', () => {});
-            release.unref();
-          } catch {
-            // Best-effort cleanup; ignore spawn failures.
-          }
+          await new Promise<void>(resolveFallback => {
+            try {
+              const release = spawn(this.command, [...this.args, '-ReleaseOnly'], {
+                stdio: 'ignore',
+                windowsHide: true,
+                env: {
+                  ...process.env,
+                  ...(heldKeys.length ? { ECHOFLOW_HELD_KEYS: JSON.stringify(heldKeys) } : {}),
+                  ...(heldButtons.length ? { ECHOFLOW_HELD_BUTTONS: JSON.stringify(heldButtons) } : {}),
+                },
+              });
+              const fbTimer = setTimeout(() => {
+                try { release.kill('SIGKILL'); } catch {}
+                resolveFallback();
+              }, 2000);
+              fbTimer.unref?.();
+              release.once('exit', () => { clearTimeout(fbTimer); resolveFallback(); });
+              release.once('error', () => { clearTimeout(fbTimer); resolveFallback(); });
+            } catch {
+              resolveFallback();
+            }
+          });
         }
       }
-    }
+    })();
+    this.closingPromise = shutdown.finally(() => {
+      if (this.closingPromise === tracked) this.closingPromise = null;
+    });
+    const tracked = this.closingPromise;
+    return tracked;
   }
 
   private async audit(
@@ -164,7 +222,7 @@ export class DesktopSession {
     };
     try {
       if (action.action === 'stop' || action.action === 'close') {
-        this.stop('Stopped by caller');
+        await this.stop('Stopped by caller');
         const reply: Reply = {
           ok: true,
           stopped: true,
@@ -179,8 +237,12 @@ export class DesktopSession {
       operation = Symbol('desktop action');
       this.operation = operation;
       if (action.action === 'open') {
-        this.stop('Reopening session');
+        const stopPromise = this.stop('Reopening session');
         generation = this.generation;
+        await stopPromise;
+        if (generation !== this.generation) {
+          throw new Error(this.stopReason || 'Desktop session interrupted');
+        }
         this.stopped = false;
         this.steps = 0;
         this.lastScreenshot = null;
@@ -219,18 +281,23 @@ export class DesktopSession {
         this.stop('Desktop action limit reached');
         throw new Error('Desktop action limit reached');
       }
+      if (action.action === 'key_down' && action.keys?.[0]) this.heldKeys.add(action.keys[0].toLowerCase());
+      if (action.action === 'mouse_down') this.heldButtons.add(action.button ?? 'left');
       const rawReply = await new Promise<Reply>((resolvePromise, rejectPromise) => {
         const timer = setTimeout(() => this.stop('Desktop request timed out'), this.limits.requestMs);
         this.pending = { resolve: resolvePromise, reject: rejectPromise, timer };
         this.child!.stdin.write(JSON.stringify(action) + '\n');
       });
       ensureActive();
+      if (action.action === 'key_up' && action.keys?.[0]) this.heldKeys.delete(action.keys[0].toLowerCase());
+      if (action.action === 'mouse_up') this.heldButtons.delete(action.button ?? 'left');
       const durationMs = Date.now() - started;
       let after = this.lastScreenshot;
       if (this.auditDir && typeof rawReply.image === 'string') {
         const dir = resolve(this.auditDir);
         await mkdir(dir, { recursive: true });
-        const file = `${String(++this.auditSeq).padStart(3, '0')}-${action.action}.png`;
+        const ext = rawReply.format === 'jpeg' ? 'jpg' : 'png';
+        const file = `${String(++this.auditSeq).padStart(3, '0')}-${action.action}.${ext}`;
         await this.writeScreenshot(resolve(dir, file), Buffer.from(rawReply.image, 'base64'));
         ensureActive();
         after = file;
@@ -262,8 +329,9 @@ export function registerDesktop(server: McpServer) {
   }, async input => {
     try {
       const { image, ...report } = await session.execute(input);
+      const mimeType = report.format === 'jpeg' ? 'image/jpeg' : 'image/png';
       return { content: [{ type: 'text' as const, text: JSON.stringify(report) },
-        ...(image ? [{ type: 'image' as const, mimeType: 'image/png', data: image }] : [])] };
+        ...(image ? [{ type: 'image' as const, mimeType, data: image }] : [])] };
     } catch (error) {
       return { isError: true, content: [{ type: 'text' as const, text: (error as Error).message }] };
     }
