@@ -280,6 +280,23 @@ export function validateTask(task) {
     if (!step.expect || typeof step.expect !== 'object' || Array.isArray(step.expect)) {
       throw new Error(`Task.steps[${i}].expect must be an object`);
     }
+    if (step.branches !== undefined) {
+      if (!Array.isArray(step.branches)) throw new Error(`Task.steps[${i}].branches must be an array`);
+      for (let j = 0; j < step.branches.length; j++) {
+        const br = step.branches[j];
+        if (!br || typeof br !== 'object' || !br.when || typeof br.when !== 'object') {
+          throw new Error(`Task.steps[${i}].branches[${j}].when must be an object`);
+        }
+        if (br.thenSteps !== undefined) {
+          if (!Array.isArray(br.thenSteps)) throw new Error(`Task.steps[${i}].branches[${j}].thenSteps must be an array`);
+          for (const ts of br.thenSteps) {
+            if (!ts?.args || typeof ts.args.action !== 'string' || !ts.expect || typeof ts.expect !== 'object') {
+              throw new Error(`Task.steps[${i}].branches[${j}].thenSteps entries require args.action and expect`);
+            }
+          }
+        }
+      }
+    }
   }
   if (!task.done || typeof task.done !== 'object' || typeof task.done.criterion !== 'string' || !task.done.criterion.trim()
     || !task.done.check || typeof task.done.check !== 'object') {
@@ -683,6 +700,46 @@ async function runFallbackHarness({ task, harness, deviation, fixtureUrl }) {
   }
 }
 
+export function matchesBranchCondition(when, tool, state, imageBase64) {
+  if (!when || typeof when !== 'object') return false;
+  if (tool === 'browser') {
+    return checkBrowserExpect(when, state).ok;
+  }
+  return checkDesktopExpect(when, state, imageBase64).ok;
+}
+
+export async function compileIntent({ goal, tool = 'browser', steps, done, name, start = {}, cacheDir } = {}) {
+  if (typeof goal !== 'string' || !goal.trim()) throw new Error('compileIntent requires a non-empty goal');
+  const taskName = name?.trim() || slugify(goal);
+  if (cacheDir) {
+    const cachedPath = resolve(cacheDir, `${taskName}.json`);
+    try {
+      const existing = validateTask(JSON.parse(await readFile(cachedPath, 'utf8')));
+      return { cached: true, modelCalls: 0, path: cachedPath, task: existing };
+    } catch {}
+  }
+  if (!Array.isArray(steps) || steps.length === 0) {
+    throw new Error('compileIntent requires compiled steps when no cached task exists');
+  }
+  const task = validateTask({
+    version: TASK_VERSION,
+    name: taskName,
+    goal: goal.trim(),
+    tool,
+    start: tool === 'browser' ? { fixturePath: 'fixtures/acceptance/index.html', urlPath: '/', ...start } : { platform: process.platform, ...start },
+    steps,
+    done: done ?? proposeDoneCriterion({ tool, steps }),
+    history: [{ timestamp: new Date().toISOString(), event: 'intent-compiled', tool, stepsCount: steps.length }],
+  });
+  let outPath = null;
+  if (cacheDir) {
+    await mkdir(resolve(cacheDir), { recursive: true });
+    outPath = resolve(cacheDir, `${taskName}.json`);
+    await writeFile(outPath, JSON.stringify(task, null, 2) + '\n', 'utf8');
+  }
+  return { cached: false, modelCalls: 1, path: outPath, task };
+}
+
 export async function replayTask(task, options = {}) {
   validateTask(task);
   if (task.tool === 'desktop' && !options.allowUnverified) {
@@ -749,6 +806,49 @@ export async function replayTask(task, options = {}) {
       }
       const state = extractState(result);
       const imageBase64 = extractImageBase64(result);
+      let branchHandled = false;
+      if (Array.isArray(step.branches)) {
+        for (const br of step.branches) {
+          if (!matchesBranchCondition(br.when, task.tool, state, imageBase64)) continue;
+          if (br.stopIfMatched) {
+            return {
+              ok: false,
+              mode: 'replay',
+              stoppedByBranch: true,
+              reason: br.reason ?? `Guarded branch matched at step ${i}`,
+              stepsExecuted: executed,
+              task,
+            };
+          }
+          executed++;
+          lastState = state;
+          if (imageBase64) lastImageBase64 = imageBase64;
+          for (const ts of br.thenSteps ?? []) {
+            const subRes = await client.callTool({ name: task.tool, arguments: ts.args });
+            if (subRes.isError) {
+              const msg = (subRes.content ?? []).find(c => c.type === 'text')?.text ?? 'MCP tool returned isError';
+              deviation = { stepIndex: i, args: ts.args, reason: `Branch tool error: ${msg}`, expected: ts.expect, actual: { isError: true, error: msg } };
+              break;
+            }
+            const subState = extractState(subRes);
+            const subImg = extractImageBase64(subRes);
+            const subCheck = task.tool === 'browser'
+              ? checkBrowserExpect(ts.expect, subState)
+              : checkDesktopExpect(ts.expect, subState, subImg);
+            if (!subCheck.ok) {
+              deviation = { stepIndex: i, args: ts.args, reason: subCheck.reason, expected: subCheck.expected, actual: subCheck.actual };
+              break;
+            }
+            executed++;
+            lastState = subState;
+            if (subImg) lastImageBase64 = subImg;
+          }
+          branchHandled = true;
+          break;
+        }
+      }
+      if (deviation) break;
+      if (branchHandled) continue;
       const check = task.tool === 'browser'
         ? checkBrowserExpect(step.expect, state)
         : checkDesktopExpect(step.expect, state, imageBase64);
@@ -1141,6 +1241,7 @@ function usage() {
     '  node scripts/task.mjs compile <task.json> [-o replay.mjs]',
     '  node scripts/task.mjs replay <task.json> [--fallback claude|agy] [--allow-unverified]',
     '  node scripts/task.mjs criterion <task.json> [--yes]',
+    '  node scripts/task.mjs intent <cache-dir> --goal "..." [--tool browser|desktop]',
   ].join('\n');
 }
 
@@ -1201,6 +1302,21 @@ async function main() {
     if (!taskPath) throw new Error('criterion requires <task.json>\n' + usage());
     const res = await confirmCriterion(taskPath, { yes: Boolean(flags.yes) });
     if (!res.confirmed) process.exitCode = 1;
+    return;
+  }
+
+  if (command === 'intent') {
+    const cacheDir = positional[0];
+    if (!cacheDir || !flags.goal) throw new Error('intent requires <cache-dir> and --goal\n' + usage());
+    const steps = flags.steps ? JSON.parse(flags.steps) : undefined;
+    const compiled = await compileIntent({
+      goal: flags.goal,
+      tool: flags.tool ?? 'browser',
+      name: flags.name,
+      cacheDir,
+      steps,
+    });
+    console.log(JSON.stringify({ ok: true, cached: compiled.cached, modelCalls: compiled.modelCalls, path: compiled.path, name: compiled.task.name }));
     return;
   }
 

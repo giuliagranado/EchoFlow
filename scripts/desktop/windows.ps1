@@ -91,7 +91,23 @@ function Send-Inputs([EchoFlowWin.INPUT[]]$inputs, [bool]$ignoreFailure = $false
   }
 }
 
+$script:heldButtons = New-Object System.Collections.Generic.HashSet[string]
+$script:heldKeys = New-Object System.Collections.Generic.List[uint16]
+
+function Release-TrackedInputs {
+  foreach ($btn in @($script:heldButtons)) {
+    $upFlag = if ($btn -eq 'right') { [uint32]0x0010 } elseif ($btn -eq 'middle') { [uint32]0x0040 } else { [uint32]0x0004 }
+    try { Send-Inputs @((New-MouseInput $upFlag)) $true } catch {}
+  }
+  $script:heldButtons.Clear()
+  for ($i = $script:heldKeys.Count - 1; $i -ge 0; $i--) {
+    try { Send-Inputs @((New-KeyInput $script:heldKeys[$i] 0 2)) $true } catch {}
+  }
+  $script:heldKeys.Clear()
+}
+
 function Release-HeldInputs {
+  Release-TrackedInputs
   $inputs = [EchoFlowWin.INPUT[]]@(
     (New-KeyInput 0x11 0 0x0002), # VK_CONTROL
     (New-KeyInput 0xA2 0 0x0002), # VK_LCONTROL
@@ -103,6 +119,7 @@ function Release-HeldInputs {
     (New-KeyInput 0xA4 0 0x0002), # VK_LMENU
     (New-KeyInput 0xA5 0 0x0003), # VK_RMENU (extended)
     (New-MouseInput 0x0004),      # MOUSEEVENTF_LEFTUP
+    (New-MouseInput 0x0040),      # MOUSEEVENTF_MIDDLEUP
     (New-MouseInput 0x0010)       # MOUSEEVENTF_RIGHTUP
   )
   Send-Inputs $inputs $true
@@ -524,13 +541,51 @@ function Extract-Elements($windowFilter) {
   }
 }
 
-function Invoke-CaptureBitmap($m, [bool]$DrawMarks = $false, [string]$Fmt = 'png', [int]$Quality = 75) {
-  $bmp = New-Object System.Drawing.Bitmap($m.width, $m.height)
+function Invoke-CaptureBitmap($m, [bool]$DrawMarks = $false, [string]$Fmt = 'png', [int]$Quality = 75, $Crop = $null, [bool]$DrawGrid = $false) {
+  $capX = $m.left
+  $capY = $m.top
+  $capW = $m.width
+  $capH = $m.height
+  $ox = 0
+  $oy = 0
+  if ($null -ne $Crop) {
+    $ox = [Math]::Max(0, [Math]::Min($m.width - 1, [int]$Crop.x))
+    $oy = [Math]::Max(0, [Math]::Min($m.height - 1, [int]$Crop.y))
+    $capW = [Math]::Max(1, [Math]::Min($m.width - $ox, [int]$Crop.width))
+    $capH = [Math]::Max(1, [Math]::Min($m.height - $oy, [int]$Crop.height))
+    $capX = $m.left + $ox
+    $capY = $m.top + $oy
+  }
+  $bmp = New-Object System.Drawing.Bitmap($capW, $capH)
   $g = [System.Drawing.Graphics]::FromImage($bmp)
   try {
-    $g.CopyFromScreen($m.left, $m.top, 0, 0, (New-Object System.Drawing.Size($m.width, $m.height)))
-    if ($DrawMarks) {
+    $g.CopyFromScreen($capX, $capY, 0, 0, (New-Object System.Drawing.Size($capW, $capH)))
+    if ($DrawMarks -and $null -eq $Crop) {
       Draw-Marks $g $script:lastElements $m.width $m.height
+    }
+    if ($DrawGrid) {
+      $gridPen = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(140, 0, 220, 255), 1)
+      $gridFont = New-Object System.Drawing.Font('Segoe UI', 8, [System.Drawing.FontStyle]::Bold)
+      $bgBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(165, 0, 0, 0))
+      $fgBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(240, 0, 255, 255))
+      try {
+        for ($c = 0; $c -lt 4; $c++) {
+          $lx = [int][Math]::Floor($c * $capW / 4)
+          if ($c -gt 0) { $g.DrawLine($gridPen, $lx, 0, $lx, $capH) }
+          for ($r = 0; $r -lt 4; $r++) {
+            $ly = [int][Math]::Floor($r * $capH / 4)
+            if ($c -eq 0 -and $r -gt 0) { $g.DrawLine($gridPen, 0, $ly, $capW, $ly) }
+            $cxAbs = [int][Math]::Floor($ox + ($c + 0.5) * $capW / 4)
+            $cyAbs = [int][Math]::Floor($oy + ($r + 0.5) * $capH / 4)
+            $lbl = "$([char](65 + $c))$($r + 1):$cxAbs,$cyAbs"
+            $sz = $g.MeasureString($lbl, $gridFont)
+            $g.FillRectangle($bgBrush, ($lx + 4), ($ly + 4), ([int]$sz.Width + 4), ([int]$sz.Height + 2))
+            $g.DrawString($lbl, $gridFont, $fgBrush, ($lx + 6), ($ly + 5))
+          }
+        }
+      } finally {
+        $fgBrush.Dispose(); $bgBrush.Dispose(); $gridFont.Dispose(); $gridPen.Dispose()
+      }
     }
     $ms = New-Object System.IO.MemoryStream
     try {
@@ -550,22 +605,24 @@ function Invoke-CaptureBitmap($m, [bool]$DrawMarks = $false, [string]$Fmt = 'png
     $g.Dispose()
     $bmp.Dispose()
   }
-  return $b64
+  return @{ b64 = $b64; width = $capW; height = $capH; crop = if ($null -ne $Crop) { @{ x = $ox; y = $oy; width = $capW; height = $capH } } else { $null } }
 }
 
-function Capture-Screen([bool]$DrawMarks = $false, [string]$Fmt = 'png', [int]$Quality = 75) {
+function Capture-Screen([bool]$DrawMarks = $false, [string]$Fmt = 'png', [int]$Quality = 75, $Crop = $null, [bool]$DrawGrid = $false) {
   if (-not $script:opened -or $script:monitors.Count -eq 0) {
     throw 'Call open first'
   }
   $m = $script:monitors[$script:selected]
   $outFmt = if ($Fmt -eq 'jpeg') { 'jpeg' } else { 'png' }
   $mimeType = if ($outFmt -eq 'jpeg') { 'image/jpeg' } else { 'image/png' }
-  $b64 = Invoke-CaptureBitmap $m $DrawMarks $outFmt $Quality
-  return @{
+  $cap = Invoke-CaptureBitmap $m $DrawMarks $outFmt $Quality $Crop $DrawGrid
+  $reply = @{
     ok = $true
-    image = $b64
-    width = $m.width
-    height = $m.height
+    image = $cap.b64
+    width = $cap.width
+    height = $cap.height
+    coordinateWidth = $m.width
+    coordinateHeight = $m.height
     logicalWidth = $m.width
     logicalHeight = $m.height
     format = $outFmt
@@ -578,6 +635,8 @@ function Capture-Screen([bool]$DrawMarks = $false, [string]$Fmt = 'png', [int]$Q
     grantedDevices = 3
     inputGranted = $true
   }
+  if ($null -ne $cap.crop) { $reply['crop'] = $cap.crop }
+  return $reply
 }
 
 function Move-Pointer([double]$x, [double]$y, $index = $null) {
@@ -611,7 +670,7 @@ function Send-UnicodeChar([char]$ch) {
 
 function Resolve-VirtualKey([string]$key) {
   $map = @{
-    Enter = 0x0D; Tab = 0x09; Escape = 0x1B; Backspace = 0x08; Delete = 0x2E
+    Enter = 0x0D; Tab = 0x09; Escape = 0x1B; Backspace = 0x08; Delete = 0x2E; Space = 0x20
     Left = 0x25; Up = 0x26; Right = 0x27; Down = 0x28; Home = 0x24; End = 0x23
     Control = 0x11; Shift = 0x10; Alt = 0x12
   }
@@ -716,12 +775,15 @@ function Invoke-Action($a) {
     $reply['windowTitle'] = $extracted.windowTitle
     return $reply
   }
+  $fmt = if ($null -ne $a.format -and [string]$a.format -eq 'jpeg') { 'jpeg' } else { 'png' }
+  $quality = if ($null -ne $a.quality) { [int]$a.quality } else { 75 }
+  $drawGrid = ($null -ne $a.grid -and [bool]$a.grid)
   if ($act -eq 'screenshot') {
     $drawMarks = ($null -ne $a.marks -and [bool]$a.marks)
     if ($drawMarks -and (-not $script:hasLastElements -or $script:lastElementsMonitor -ne $script:selected)) {
       [void](Extract-Elements $null)
     }
-    return Capture-Screen $drawMarks
+    return Capture-Screen $drawMarks $fmt $quality $a.crop $drawGrid
   }
   $origin = $script:selected
   $dest = $origin
@@ -730,6 +792,30 @@ function Invoke-Action($a) {
     [void](Validate-Point $origin ([double]$a.x) ([double]$a.y))
     [void](Validate-Point $dest ([double]$a.toX) ([double]$a.toY))
     [void](Select-Monitor $origin)
+  }
+  if ($act -eq 'move_relative') {
+    $relInput = [EchoFlowWin.Native]::Mouse(0x0001, 0)
+    $relInput.u.mi.dx = [int][Math]::Round([double]$a.dx)
+    $relInput.u.mi.dy = [int][Math]::Round([double]$a.dy)
+    Send-Inputs @($relInput)
+  } elseif ($act -eq 'mouse_down' -or $act -eq 'mouse_up') {
+    $btn = [string]$a.button
+    $flag = if ($act -eq 'mouse_down') {
+      if ($btn -eq 'right') { [uint32]0x0008 } elseif ($btn -eq 'middle') { [uint32]0x0020 } else { [uint32]0x0002 }
+    } else {
+      if ($btn -eq 'right') { [uint32]0x0010 } elseif ($btn -eq 'middle') { [uint32]0x0040 } else { [uint32]0x0004 }
+    }
+    Send-Inputs @((New-MouseInput $flag))
+    if ($act -eq 'mouse_down') { [void]$script:heldButtons.Add($btn) } else { [void]$script:heldButtons.Remove($btn) }
+  } elseif ($act -eq 'key_down' -or $act -eq 'key_up') {
+    $vk = Resolve-VirtualKey ([string]$a.keys[0])
+    $kflag = if ($act -eq 'key_down') { [uint32]0 } else { [uint32]2 }
+    Send-Inputs @((New-KeyInput $vk 0 $kflag))
+    if ($act -eq 'key_down') {
+      if (-not $script:heldKeys.Contains($vk)) { $script:heldKeys.Add($vk) }
+    } else {
+      [void]$script:heldKeys.Remove($vk)
+    }
   }
   if ($act -in @('click', 'double_click', 'right_click', 'move', 'drag') -or ($act -eq 'scroll' -and $null -ne $a.x -and $null -ne $a.y)) {
     Move-Pointer ([double]$a.x) ([double]$a.y)
@@ -786,9 +872,39 @@ function Invoke-Action($a) {
   } elseif ($act -eq 'wait') {
     $ms = if ($null -ne $a.ms) { [int]$a.ms } else { 250 }
     Start-Sleep -Milliseconds $ms
+  } elseif ($act -eq 'watch_roi') {
+    $timeoutMs = if ($null -ne $a.timeoutMs) { [int]$a.timeoutMs } else { 1500 }
+    $holdVks = @()
+    if ($null -ne $a.holdKeys) {
+      foreach ($hk in $a.holdKeys) { $holdVks += (Resolve-VirtualKey ([string]$hk)) }
+    }
+    $baseCap = Capture-Screen $false 'png' 75 $a.roi $false
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    $triggered = $false
+    $pressedWatch = New-Object System.Collections.Generic.List[uint16]
+    try {
+      foreach ($vk in $holdVks) {
+        Send-Inputs @((New-KeyInput $vk 0 0))
+        $pressedWatch.Add($vk)
+      }
+      while ($sw.ElapsedMilliseconds -lt $timeoutMs) {
+        $curCap = Capture-Screen $false 'png' 75 $a.roi $false
+        if ($curCap.image -ne $baseCap.image) {
+          $triggered = $true
+          break
+        }
+        Start-Sleep -Milliseconds 25
+      }
+    } finally {
+      for ($i = $pressedWatch.Count - 1; $i -ge 0; $i--) {
+        Send-Inputs @((New-KeyInput $pressedWatch[$i] 0 2))
+      }
+    }
+    $out = Capture-Screen $false $fmt $quality $null $drawGrid
+    $out['triggered'] = $triggered
+    $out['elapsedMs'] = [int]$sw.ElapsedMilliseconds
+    return $out
   }
-  $fmt = if ($null -ne $a.format -and [string]$a.format -eq 'jpeg') { 'jpeg' } else { 'png' }
-  $quality = if ($null -ne $a.quality) { [int]$a.quality } else { 75 }
   $doCapture = ($null -eq $a.capture) -or [bool]$a.capture
   $readOnlyAction = $act -in @('screenshot', 'list_monitors', 'select_monitor', 'elements', 'wait')
   $settleMs = if ($null -ne $a.settleMs) { [int]$a.settleMs } elseif (-not $doCapture -or $readOnlyAction) { 0 } else { 150 }
@@ -798,7 +914,7 @@ function Invoke-Action($a) {
   if ($null -ne $a.expect -and $a.expect.kind -eq 'window_title_contains') {
     $fgTitle = Get-ForegroundWindowTitle
     if ($null -eq $fgTitle -or $fgTitle.IndexOf([string]$a.expect.text, [System.StringComparison]::OrdinalIgnoreCase) -lt 0) {
-      $failReply = Capture-Screen $false $fmt $quality
+      $failReply = Capture-Screen $false $fmt $quality $null $drawGrid
       $failReply['status'] = 'expectation_failed'
       $failReply['error'] = "Foreground window title '$fgTitle' did not contain '$($a.expect.text)'"
       return $failReply
@@ -807,7 +923,7 @@ function Invoke-Action($a) {
   if (-not $doCapture) {
     return @{ ok = $true; captured = $false; monitor = $script:selected; dpiAwareness = $script:dpiAwareness }
   }
-  return Capture-Screen $false $fmt $quality
+  return Capture-Screen $false $fmt $quality $null $drawGrid
 }
 
 if ($MyInvocation.InvocationName -ne '.' -and $env:ECHOFLOW_WIN32_LIB_ONLY -ne '1') {

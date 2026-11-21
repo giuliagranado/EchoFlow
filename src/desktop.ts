@@ -6,8 +6,14 @@ import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 
-const keyName = z.string().refine(k => /^[a-zA-Z0-9]$/.test(k) || ['Enter','Tab','Escape','Backspace','Delete','Left','Up','Right','Down','Home','End','Control','Shift','Alt'].includes(k), 'Unsupported key');
-const stepActionEnum = z.enum(['move','click','double_click','right_click','click_mark','type','key','scroll','drag','wait']);
+const keyName = z.string().refine(k => /^[a-zA-Z0-9]$/.test(k) || ['Enter','Tab','Escape','Backspace','Delete','Left','Up','Right','Down','Home','End','Control','Shift','Alt','Space'].includes(k), 'Unsupported key');
+const stepActionEnum = z.enum(['move','move_relative','click','double_click','right_click','click_mark','mouse_down','mouse_up','type','key','key_down','key_up','scroll','drag','wait','watch_roi']);
+const rectSchema = z.object({
+  x: z.number().int().nonnegative(),
+  y: z.number().int().nonnegative(),
+  width: z.number().int().positive(),
+  height: z.number().int().positive(),
+});
 const stepExpectSchema = z.object({
   kind: z.literal('window_title_contains'),
   text: z.string().min(1).max(200),
@@ -24,25 +30,43 @@ function validateSingleActionFields(
     toY?: number;
     text?: string;
     keys?: string[];
+    button?: 'left' | 'middle' | 'right';
     dx?: number;
     dy?: number;
     ms?: number;
     window?: string;
     marks?: boolean;
     mark?: number;
+    crop?: z.infer<typeof rectSchema>;
+    roi?: z.infer<typeof rectSchema>;
+    timeoutMs?: number;
+    minChangedPct?: number;
+    holdKeys?: string[];
   },
   ctx: z.RefinementCtx,
 ) {
   const required: string[] = ['move','click','double_click','right_click','drag'].includes(a.action) ? ['x','y'] : [];
   if (a.action === 'drag') required.push('toX','toY');
+  if (a.action === 'move_relative') required.push('dx','dy');
   if (a.action === 'select_monitor') required.push('monitor');
   if (a.action === 'click_mark') required.push('mark');
+  if (['mouse_down','mouse_up'].includes(a.action)) required.push('button');
   if (a.toMonitor !== undefined && a.action !== 'drag') ctx.addIssue({ code: 'custom', path: ['toMonitor'], message: 'toMonitor is only valid for drag' });
+  if (a.button !== undefined && !['mouse_down','mouse_up'].includes(a.action)) ctx.addIssue({ code: 'custom', path: ['button'], message: 'button is only valid for mouse_down/mouse_up' });
   if (a.mark !== undefined && a.action !== 'click_mark') ctx.addIssue({ code: 'custom', path: ['mark'], message: 'mark is only valid for click_mark' });
   if (a.window !== undefined && a.action !== 'elements') ctx.addIssue({ code: 'custom', path: ['window'], message: 'window is only valid for elements' });
   if (a.marks !== undefined && a.action !== 'screenshot' && a.action !== 'elements') ctx.addIssue({ code: 'custom', path: ['marks'], message: 'marks is only valid for screenshot and elements' });
+  if (a.crop !== undefined && a.action !== 'screenshot') ctx.addIssue({ code: 'custom', path: ['crop'], message: 'crop is only valid for screenshot' });
+  if ((a.roi !== undefined || a.timeoutMs !== undefined || a.minChangedPct !== undefined || a.holdKeys !== undefined) && a.action !== 'watch_roi') {
+    ctx.addIssue({ code: 'custom', path: ['roi'], message: 'roi/timeoutMs/minChangedPct/holdKeys are only valid for watch_roi' });
+  }
   if (a.action === 'type') required.push('text');
-  if (a.action === 'key') required.push('keys');
+  if (['key','key_down','key_up'].includes(a.action)) {
+    required.push('keys');
+    if (a.action !== 'key' && a.keys && a.keys.length !== 1) {
+      ctx.addIssue({ code: 'custom', path: ['keys'], message: `${a.action} requires exactly 1 key` });
+    }
+  }
   if (a.action === 'scroll' && a.dx === undefined && a.dy === undefined) required.push('dy');
   for (const field of required) if (a[field as keyof typeof a] === undefined) ctx.addIssue({ code: 'custom', path: [field], message: `${a.action} requires ${field}` });
 }
@@ -54,20 +78,28 @@ export const desktopStepSchema = z.object({
   x: z.number().finite().nonnegative().optional(), y: z.number().finite().nonnegative().optional(),
   toX: z.number().finite().nonnegative().optional(), toY: z.number().finite().nonnegative().optional(),
   text: z.string().max(1000).optional(), keys: z.array(keyName).min(1).max(4).optional(),
+  button: z.enum(['left', 'middle', 'right']).optional(),
   dx: z.number().finite().min(-2000).max(2000).optional(), dy: z.number().finite().min(-2000).max(2000).optional(),
   ms: z.number().int().min(0).max(3000).optional(),
   mark: z.number().int().positive().optional(),
+  grid: z.boolean().optional(),
+  settleOnStable: z.boolean().optional(),
+  roi: rectSchema.optional(),
+  timeoutMs: z.number().int().min(50).max(5000).optional(),
+  minChangedPct: z.number().min(0.1).max(100).optional(),
+  holdKeys: z.array(keyName).max(4).optional(),
   pauseMs: z.number().int().min(0).max(1500).optional(),
   expect: stepExpectSchema.optional(),
 }).superRefine((a, ctx) => validateSingleActionFields(a, ctx));
 
 export const desktopSchema = z.object({
-  action: z.enum(['open','screenshot','move','click','double_click','right_click','type','key','scroll','drag','wait','close','stop','list_monitors','select_monitor','elements','click_mark','steps']),
+  action: z.enum(['open','screenshot','move','move_relative','click','double_click','right_click','mouse_down','mouse_up','type','key','key_down','key_up','scroll','drag','wait','watch_roi','close','stop','list_monitors','select_monitor','elements','click_mark','steps']),
   monitor: z.number().int().nonnegative().optional(),
   toMonitor: z.number().int().nonnegative().optional(),
   x: z.number().finite().nonnegative().optional(), y: z.number().finite().nonnegative().optional(),
   toX: z.number().finite().nonnegative().optional(), toY: z.number().finite().nonnegative().optional(),
   text: z.string().max(1000).optional(), keys: z.array(keyName).min(1).max(4).optional(),
+  button: z.enum(['left', 'middle', 'right']).optional(),
   dx: z.number().finite().min(-2000).max(2000).optional(), dy: z.number().finite().min(-2000).max(2000).optional(),
   ms: z.number().int().min(0).max(5000).optional(),
   window: z.string().max(200).refine(s => s.trim().length > 0, 'window must not be empty').optional(),
@@ -75,6 +107,13 @@ export const desktopSchema = z.object({
   mark: z.number().int().positive().optional(),
   format: z.enum(['png', 'jpeg']).optional(),
   quality: z.number().int().min(1).max(100).optional(),
+  crop: rectSchema.optional(),
+  grid: z.boolean().optional(),
+  settleOnStable: z.boolean().optional(),
+  roi: rectSchema.optional(),
+  timeoutMs: z.number().int().min(50).max(5000).optional(),
+  minChangedPct: z.number().min(0.1).max(100).optional(),
+  holdKeys: z.array(keyName).max(4).optional(),
   steps: z.array(desktopStepSchema).min(1).max(5).optional(),
 }).superRefine((a, ctx) => {
   if (a.action === 'steps') {
@@ -475,7 +514,7 @@ export class DesktopSession {
 export function registerDesktop(server: McpServer) {
   const session = new DesktopSession();
   server.registerTool('desktop', {
-    description: 'Always call action="open" first before list_monitors, select_monitor, or any other action; open requests consent on Ubuntu and returns the authorized monitors list and initial screenshot. Control the REAL Ubuntu or Windows desktop (opt-in ECHOFLOW_DESKTOP=1). Ubuntu uses a consented portal session; Windows uses win32-user32. Both backends support list_monitors and select_monitor (zero-based session ID), optional monitor per action, toMonitor for drag destination, and action="steps" with steps (1..5 sequential actions on one monitor, returning only the final screenshot). Coordinates are pixels of that monitor screenshot, never global desktop coordinates. Windows also supports elements (UI Automation elements of the foreground window or matching window title, max 200), marks: true on screenshot/elements (numbered boxes), and click_mark (clicks the center of mark from the last elements call). Each action returns a fresh screenshot with monitor metadata. Selecting/capturing a monitor does not focus its windows; click a field before typing. stop releases held inputs and disconnects. Session limit 5 minutes (ECHOFLOW_SESSION_MS) / 100 calls.',
+    description: 'Always call action="open" first before list_monitors, select_monitor, or any other action; open requests consent on Ubuntu and returns the authorized monitors list and initial screenshot. Control the REAL Ubuntu or Windows desktop (opt-in ECHOFLOW_DESKTOP=1). Ubuntu uses a consented portal session; Windows uses win32-user32. Both backends support list_monitors and select_monitor (zero-based session ID), optional monitor per action, toMonitor for drag destination, elements, marks: true on screenshot/elements, click_mark, crop/grid/settleOnStable/deltaBbox, continuous controls (move_relative, key_down, key_up, mouse_down, mouse_up), reactive watch_roi, and action="steps" (1..5 sequential actions on one monitor). Coordinates are pixels of that monitor screenshot (coordinateWidth x coordinateHeight), never global desktop coordinates. Each captured action returns a fresh screenshot with monitor metadata. Selecting/capturing a monitor does not focus its windows; click a field before typing. stop releases all held inputs and disconnects. Session limit 5 minutes (ECHOFLOW_SESSION_MS) / 100 calls.',
     inputSchema: desktopSchema,
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
   }, async input => {

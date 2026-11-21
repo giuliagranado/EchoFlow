@@ -186,6 +186,36 @@
                 "description": "Maximum allowed mean absolute difference (0-255) between stored and live patch."
               }
             }
+          },
+          "branches": {
+            "type": "array",
+            "description": "Optional conditional state transitions evaluated after the step executes.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "when"
+              ],
+              "properties": {
+                "when": {
+                  "type": "object",
+                  "additionalProperties": true
+                },
+                "thenSteps": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": true
+                  }
+                },
+                "stopIfMatched": {
+                  "type": "boolean"
+                },
+                "reason": {
+                  "type": "string"
+                }
+              }
+            }
           }
         }
       }

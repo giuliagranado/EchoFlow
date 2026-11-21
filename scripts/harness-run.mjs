@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { createAcceptanceServer } from './acceptance-server.mjs';
 import { resolveHarnessBinary } from './claude-desktop-autonomous.mjs';
 import { agyConfigPath, withAgyEntry } from './harness-autonomous.mjs';
+import { AgyAcpSessionHost, supportsAgyAcp } from './acp-client.mjs';
 import { parseJsonlSafe } from './jsonl.mjs';
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
@@ -101,6 +102,7 @@ export function parseCliArgs(argv) {
     effort: process.env.ECHOFLOW_AGY_EFFORT ?? 'low',
     model: undefined,
     allowSteps: process.env.ECHOFLOW_ALLOW_STEPS === '1',
+    acp: process.env.ECHOFLOW_AGY_ACP !== '0',
     captureFormat: process.env.ECHOFLOW_CAPTURE_FORMAT ?? 'png',
     captureQuality: process.env.ECHOFLOW_CAPTURE_QUALITY ?? '75',
   };
@@ -131,6 +133,10 @@ export function parseCliArgs(argv) {
       opts.model = next();
     } else if (arg === '--allow-steps') {
       opts.allowSteps = true;
+    } else if (arg === '--acp') {
+      opts.acp = true;
+    } else if (arg === '--no-acp') {
+      opts.acp = false;
     } else if (arg === '--capture-format') {
       opts.captureFormat = next();
     } else if (arg === '--capture-quality') {
@@ -372,24 +378,49 @@ export async function runHarnessGoal(options) {
       ]);
     } else {
       report.model = options.model ?? process.env.ECHOFLOW_AGY_MODEL ?? null;
-      const envFlags = Object.entries(env).flatMap(([k, v]) => ['-e', `${k}=${v}`]);
-      const addInv = resolveBinInvocation(bin, ['mcp', 'add', ...envFlags, NAME, '--', server.command, ...server.args]);
-      const modelHasEffortSuffix = typeof report.model === 'string' && /-(low|medium|high|xhigh)$/i.test(report.model);
-      report.exitCode = await withAgyEntry(
-        agyConfigPath(),
-        () => {
-          const setupStart = Date.now();
-          execFileSync(addInv.command, addInv.args, { stdio: 'ignore', shell: addInv.shell, windowsHide: true });
-          marks.mcpSetupMs = Date.now() - setupStart;
-        },
-        () => runChild([
-          '-p', prompt,
-          '--output-format', 'stream-json',
-          '--dangerously-skip-permissions',
-          ...(effort && !modelHasEffortSuffix ? ['--effort', effort] : []),
-          ...(report.model ? ['--model', report.model] : []),
-        ]),
-      );
+      const useAcp = Boolean(options.acpHost || ((options.acp ?? (process.env.ECHOFLOW_AGY_ACP !== '0')) && supportsAgyAcp(bin)));
+      if (useAcp) {
+        const ownHost = !options.acpHost;
+        const host = options.acpHost ?? new AgyAcpSessionHost({ bin });
+        report.transport = 'acp';
+        try {
+          marks.childSpawnMs = Date.now();
+          const acpRes = await host.runTask({
+            cwd: workDir,
+            mcpServers: [{ name: NAME, command: server.command, args: server.args, env }],
+            model: report.model,
+            effort,
+            prompt,
+            timeoutMs,
+          });
+          marks.childExitMs = Date.now();
+          marks.mcpSetupMs = acpRes.mcpSetupMs;
+          if (acpRes.modelId) report.model = acpRes.modelId;
+          output = acpRes.eventsOutput;
+          report.exitCode = acpRes.stopReason === 'end_turn' ? 0 : 1;
+        } finally {
+          if (ownHost) await host.close();
+        }
+      } else {
+        const envFlags = Object.entries(env).flatMap(([k, v]) => ['-e', `${k}=${v}`]);
+        const addInv = resolveBinInvocation(bin, ['mcp', 'add', ...envFlags, NAME, '--', server.command, ...server.args]);
+        const modelHasEffortSuffix = typeof report.model === 'string' && /-(low|medium|high|xhigh)$/i.test(report.model);
+        report.exitCode = await withAgyEntry(
+          agyConfigPath(),
+          () => {
+            const setupStart = Date.now();
+            execFileSync(addInv.command, addInv.args, { stdio: 'ignore', shell: addInv.shell, windowsHide: true });
+            marks.mcpSetupMs = Date.now() - setupStart;
+          },
+          () => runChild([
+            '-p', prompt,
+            '--output-format', 'stream-json',
+            '--dangerously-skip-permissions',
+            ...(effort && !modelHasEffortSuffix ? ['--effort', effort] : []),
+            ...(report.model ? ['--model', report.model] : []),
+          ]),
+        );
+      }
     }
   } catch (error) {
     report.error = String(error?.message ?? error);

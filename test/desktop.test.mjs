@@ -415,3 +415,26 @@ test('steps rejects budget overflow before injecting any input', async () => {
   await s.stop();
  }
 });
+
+test('validates continuous game controls, watch_roi, crop, and grid schema rules', () => {
+ for (const valid of [
+  { action: 'move_relative', dx: 12, dy: -8 },
+  { action: 'key_down', keys: ['Space'] },
+  { action: 'key_up', keys: ['w'] },
+  { action: 'mouse_down', button: 'left' },
+  { action: 'mouse_up', button: 'right' },
+  { action: 'screenshot', crop: { x: 10, y: 20, width: 320, height: 320 }, grid: true },
+  { action: 'watch_roi', roi: { x: 0, y: 0, width: 200, height: 200 }, timeoutMs: 500, minChangedPct: 5, holdKeys: ['w'] },
+ ]) {
+  assert.equal(desktopSchema.safeParse(valid).success, true, JSON.stringify(valid));
+ }
+ for (const invalid of [
+  { action: 'move_relative', dx: 5 },
+  { action: 'key_down', keys: ['Control', 'a'] },
+  { action: 'mouse_down' },
+  { action: 'click', x: 10, y: 10, crop: { x: 0, y: 0, width: 10, height: 10 } },
+  { action: 'click', x: 10, y: 10, timeoutMs: 500 },
+ ]) {
+  assert.equal(desktopSchema.safeParse(invalid).success, false, JSON.stringify(invalid));
+ }
+});

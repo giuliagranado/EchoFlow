@@ -212,4 +212,37 @@ class MonitorsTest(unittest.TestCase):
                 self.assertEqual(r3['width'], 1440)
                 d.close()
 
+    def test_elements_continuous_inputs_and_watch_roi(self):
+        with patch.dict(os.environ, {'ECHOFLOW_PORTAL_PERSIST': '0', 'ECHOFLOW_OVERLAY': '0', 'ECHOFLOW_NOTIFY': '0'}):
+            d = portal.Desktop()
+            d.request = Mock(side_effect=[
+                {'session_handle': '/s-game'}, {}, {},
+                {'devices': 3, 'streams': [(101, {'size': (1440, 900), 'position': (0, 0)})]},
+            ])
+            d.bus.call_with_unix_fd_list_sync.return_value = (Mock(unpack=lambda: (0,)), Mock(get=lambda _: 58))
+            d.call = Mock(return_value=())
+            with patch.object(portal.Gst, 'parse_launch', return_value=Pipeline(1440, 900), create=True):
+                d.open()
+            els = d.action({'action': 'elements', 'marks': True})
+            self.assertGreaterEqual(els['elementsCount'], 1)
+            self.assertTrue(els['marksDrawn'])
+            clicked = d.action({'action': 'click_mark', 'mark': 1})
+            self.assertEqual(clicked['width'], 1440)
+
+            d.call.reset_mock()
+            d.action({'action': 'move_relative', 'dx': 15, 'dy': -10, 'capture': False})
+            d.action({'action': 'mouse_down', 'button': 'left', 'capture': False})
+            d.action({'action': 'key_down', 'keys': ['w'], 'capture': False})
+            self.assertIn(272, d.held_buttons)
+            self.assertIn(ord('w'), d.held_keys)
+            w = d.action({'action': 'watch_roi', 'timeoutMs': 80, 'holdKeys': ['Space'], 'roi': {'x': 0, 'y': 0, 'width': 100, 'height': 100}})
+            self.assertIn('triggered', w)
+            d.close()
+            self.assertEqual(len(d.held_buttons), 0)
+            self.assertEqual(len(d.held_keys), 0)
+            methods = [c.args[1] for c in d.call.call_args_list]
+            self.assertIn('NotifyPointerMotion', methods)
+            self.assertIn('NotifyPointerButton', methods)
+            self.assertIn('NotifyKeyboardKeysym', methods)
+
 if __name__=='__main__':unittest.main()
