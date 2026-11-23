@@ -1,6 +1,6 @@
 # Roteiro de Demonstração e Entrega (MVP-17)
 
-Documento de referência (`MVP-17`) para a apresentação técnica do **EchoFlow**, incluindo roteiro ao vivo (5–7 minutos), checklist de gravação do vídeo de reserva, resumo das métricas reais auditadas e transparência de limitações conhecidas.
+Documento de referência (`MVP-17`) para a submissão online (**vídeo de até 3 minutos**, conforme [Regulamento · Hack Brasil 2026](https://hackbrasil.com/regulamento)) e para a apresentação ao vivo (5–7 minutos), incluindo checklist oficial do hackathon, resumo das métricas reais auditadas e transparência de limitações conhecidas.
 
 ---
 
@@ -59,18 +59,26 @@ Documento de referência (`MVP-17`) para a apresentação técnica do **EchoFlow
 
 ---
 
-## 3. Checklist do vídeo de reserva (pré-gravado)
+## 3. Roteiro do vídeo de submissão online (≤ 3 minutos) e vídeo de reserva
 
-Antes do evento, gravar um vídeo de backup sem cortes enganosos seguindo todos os itens abaixo:
-- [ ] **Privacidade limpa:** fechar abas pessoais, mensageiros e notificações (`Não perturbe` ativado no GNOME); mostrar apenas terminal + janelas da fixture EchoFlow.
-- [ ] **Resolução legível:** gravar em `1440×900` (ou `1920×1080` / `1080p`), fonte do terminal ≥ 14 pt para leitura dos logs MCP.
-- [ ] **Sequência completa sem edição de resultado:**
+Pelo **Item 7.2** do [Regulamento · Hack Brasil 2026](https://hackbrasil.com/regulamento), a submissão online exige um **vídeo de até 3 minutos**, acessível **sem login** (em português ou inglês), mostrando o produto funcionando. Como os jurados não são obrigados a instalar o software (Item 7.4), o vídeo deve cobrir os 4 critérios de avaliação (execução técnica, implementação técnica, impacto e comunicação):
+
+- **`0:00 – 0:25` | Problema e impacto na trilha:** por que automação visual/desktop falha hoje (frágil, opaca, sem controle humano) e qual dor o EchoFlow resolve.
+- **`0:25 – 0:55` | Arquitetura MCP (`v0.2.0`) e segurança:** Harness (`Codex`/`Antigravity`/`Claude Code`) ↔ Servidor MCP EchoFlow ↔ Backends nativos (`portal.py` Wayland / worker Rust Windows com fallback `windows.ps1`), opt-in `ECHOFLOW_DESKTOP=1`, consentimento explícito e parada `stop`.
+- **`0:55 – 2:15` | Produto funcionando ao vivo (sem cortes enganosos):** execução autônoma real na fixture sintética (`EchoFlow OK`, download CSV exato, `Reiniciar`, `stop`) + saída do avaliador independente (`report.json` com `success: true` e `desktop.jsonl`).
+- **`2:15 – 2:55` | Escala, provas reais e confiabilidade:** mostrar rapidamente [docs/metricas.md](metricas.md) (`69` execuções auditadas em Ubuntu e Windows, `3/6` desktop ≥ 9/10), App próprio, replay v3 com *self-healing* (`10/10`), multi-app CSV → Calc e Power BI L1–L6 PBIR (`6/6`).
+- **`2:55 – 3:00` | Encerramento:** repositório público (`MIT`), link da demo e resumo do impacto.
+
+### Checklist de gravação (vídeo de submissão ≤ 3 min e backup offline)
+- [ ] **Duração rígida ≤ 3 min** (para a submissão online no Hack Brasil) e **link público sem login** testado em aba anônima.
+- [ ] **Privacidade limpa (Item 6.9):** fechar abas pessoais, mensageiros e notificações; usar apenas dados sintéticos (nunca expor dados pessoais reais de terceiros).
+- [ ] **Resolução legível:** gravar em `1440×900` ou `1920×1080` (`1080p`), fonte do terminal ≥ 14 pt para leitura dos logs MCP.
+- [ ] **Sequência completa sem edição enganosa de resultado:**
   1. Mostrar `git status` limpo e `npm test` passando.
-  2. Iniciar `ECHOFLOW_DUAL_MONITOR=1 npm run acceptance:desktop:autonomous` (ou monitor único).
-  3. Capturar o diálogo de consentimento do Ubuntu sendo aceito pelo operador e as mãos fora do mouse/teclado.
-  4. Mostrar a execução completa nas duas janelas (`EchoFlow OK`, download CSV, `Reiniciar`) até `stop`.
-  5. Abrir o `report.json` final exibindo `success: true` e todos os critérios `true`.
-- [ ] **Reprodução offline testada:** conferir áudio/vídeo em reprodutor local sem depender de internet no momento da apresentação.
+  2. Iniciar o runner escolhido (`acceptance:desktop:autonomous` no Ubuntu ou `acceptance:claude:desktop` / `app` no Windows).
+  3. Mostrar consentimento (quando Wayland), mãos fora do mouse/teclado e conclusão na fixture até `stop`.
+  4. Exibir o `report.json` final com `success: true` e todos os critérios `true`.
+- [ ] **Reprodução offline testada:** conferir áudio/vídeo em reprodutor local para uso como backup na final presencial.
 
 ---
 
@@ -105,9 +113,27 @@ Provas complementares integradas no Windows 11 ([PR #31](https://github.com/giul
 
 ---
 
-## 6. Checklist final de entrega e requisitos do hackathon
+## 6. Checklist oficial de entrega — Hack Brasil 2026
 
-- [ ] **Regulamento e critérios oficiais conferidos:** prazo final, tempo máximo de pitch, critérios da banca e entregáveis obrigatórios (repositório público, licença MIT em `LICENSE`, slides/deck e/ou vídeo).
-- [ ] **Apresentador e SO definidos:** confirmar quem opera a demo ao vivo (Ubuntu Wayland e/ou Windows 11) e se a apresentação inclui os extras (`app`, replay v3, multi-app, Power BI 6/6).
-- [ ] **Ensaio cronometrado concluído (5–7 min):** passagem completa com transição para o plano B testada.
-- [ ] **Vídeo de reserva gravado e testado offline** (conforme Seção 3).
+Baseado no **[Regulamento · Hack Brasil 2026](https://hackbrasil.com/regulamento)** (última atualização: `18/11/2026`, horários em Brasília UTC-3):
+
+### Cronograma e regras críticas
+- **Prazo de submissão online:** **30/11/2026 às 23h59** pelo painel do time em `hackbrasil.com` (vale o último commit no GitHub até esse horário — Item 7.1).
+- **⚠️ CONGELAMENTO DO REPOSITÓRIO (Item 8.4):** entre **30/11 às 23h59** e o início da **final presencial (12/12 em São Paulo)**, **NÃO fazer nenhum commit** no repositório `giuliagranado/EchoFlow` (commits no período congelado podem levar à **desclassificação**). Nesse intervalo, apenas slides, roteiro, ensaios e manter a demo no ar sem alterar código.
+- **Pós-submissão:** anúncio dos finalistas em **02/12** (top 5 por trilha com mínimo de `20/40` pts) → confirmação de presença até **04/12 às 23h59** → final presencial em **12/12 (São Paulo)** (todos os integrantes devem comparecer).
+
+### Critérios de avaliação (Item 9.1 — 4 critérios com mesmo peso, 0 a 10 cada)
+1. **Execução técnica** *(1º desempate)*: produto funciona e está completo.
+2. **Implementação técnica**: arquitetura, qualidade do código e uso de tecnologias/APIs.
+3. **Impacto do projeto** *(2º desempate)*: efeito sobre o problema e o público da trilha escolhida.
+4. **Qualidade da comunicação**: vídeo de ≤ 3 min (fase online) e apresentação ao júri (final).
+
+### Checklist de submissão (Item 7.2)
+- [x] **Time elegível (Item 4.1):** 4 integrantes (Gustavo, Giulia, Arthur e Adriane — limite 1 a 4).
+- [x] **Repositório público com licença aberta (Itens 6.6 e 6.7):** `https://github.com/giuliagranado/EchoFlow` com licença `MIT` (`LICENSE`); **manter público pelo menos até 15/12/2026**.
+- [x] **Dados sintéticos nas demos (Item 6.9):** fixture sintética sem dados pessoais reais de terceiros (`artifacts/` no `.gitignore`).
+- [ ] **Trilha escolhida (Item 5):** confirmar oficialmente qual das 7 trilhas do Hack Brasil o time selecionou no painel.
+- [ ] **Texto de submissão:** nome, frase de apresentação e descrição do projeto revisados e alinhados à trilha.
+- [ ] **Link da demo funcionando (Itens 7.2 e 7.3):** definir e testar o link público que ficará no ar durante toda a avaliação (lembrando que jurados não são obrigados a instalar — Item 7.4).
+- [ ] **Vídeo de até 3 minutos sem login (Item 7.2):** gravado conforme Seção 3, testado em aba anônima e validado offline.
+- [ ] **Submissão enviada + aceite do Regulamento até 30/11 às 23h59** e aviso à equipe sobre o **congelamento de commits** até 12/12.
