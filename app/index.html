@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="color-scheme" content="dark">
   <title>EchoFlow — Controle Observável do Computador</title>
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg">
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
@@ -64,6 +65,54 @@
           </div>
         </div>
 
+        <section id="preflight-card" class="glass-card preflight-card" aria-label="Ambiente e configuração">
+          <div class="preflight-head">
+            <div class="preflight-summary">
+              <span class="pill pill-neutral" id="preflight-status-pill">Verificando ambiente…</span>
+              <span class="muted small" id="preflight-summary-text">Detectando Node, harnesses e navegador local…</span>
+            </div>
+            <div class="preflight-head-actions">
+              <button type="button" class="btn btn-ghost btn-sm" id="preflight-refresh-btn">Reverificar</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="preflight-toggle-btn" aria-expanded="false" aria-controls="preflight-drawer">Configurar caminhos</button>
+            </div>
+          </div>
+
+          <div id="preflight-chips" class="preflight-chips" aria-live="polite"></div>
+
+          <div id="preflight-drawer" class="preflight-drawer" hidden>
+            <div class="preflight-actions">
+              <button type="button" class="btn btn-primary btn-sm" id="install-claude-btn">Instalar Claude Code localmente</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="install-chromium-btn">Instalar Chromium (fixture)</button>
+              <span id="preflight-install-status" class="muted small" aria-live="polite"></span>
+            </div>
+            <pre id="preflight-install-output" class="logs-pre" hidden></pre>
+
+            <form id="preflight-config-form" class="preflight-config-grid" novalidate>
+              <div class="field">
+                <label for="cfg-claude-bin">Caminho do Claude Code (<code>claude</code>)</label>
+                <input type="text" id="cfg-claude-bin" name="claudeBin" placeholder="Automático (PATH / artifacts/tools)">
+              </div>
+              <div class="field">
+                <label for="cfg-agy-bin">Caminho do Antigravity CLI (<code>agy</code>)</label>
+                <input type="text" id="cfg-agy-bin" name="agyBin" placeholder="Automático (PATH / ~/.gemini/bin)">
+              </div>
+              <div class="field">
+                <label for="cfg-ollama-url">URL do Ollama local</label>
+                <input type="url" id="cfg-ollama-url" name="ollamaUrl" placeholder="http://127.0.0.1:11434">
+              </div>
+              <div class="field">
+                <label for="cfg-local-model">Modelo VLM local (<code>fast-run</code>)</label>
+                <input type="text" id="cfg-local-model" name="localVlmModel" placeholder="lfm3-vl">
+              </div>
+              <div class="form-actions field-full">
+                <button type="submit" class="btn btn-primary btn-sm" id="save-config-btn">Salvar caminhos</button>
+              </div>
+            </form>
+
+            <div id="preflight-hints" class="preflight-hints"></div>
+          </div>
+        </section>
+
         <form id="new-task-form" class="form-grid" novalidate>
           <div class="field field-full">
             <label for="goal-input">Objetivo da tarefa</label>
@@ -85,6 +134,7 @@
             <select id="harness-select" name="harness">
               <option value="claude">Claude Code</option>
               <option value="agy">Antigravity (agy)</option>
+              <option value="local">Ollama local (fast-run)</option>
             </select>
           </div>
 
@@ -187,6 +237,14 @@
           <span class="pill pill-subtle" id="live-mode-badge">—</span>
           <span class="pill pill-subtle" id="live-steps-badge">0 passos</span>
           <span class="pill pill-subtle" id="live-sse-badge">SSE inativo</span>
+        </div>
+
+        <div id="live-error-banner" class="glass-card live-error-banner" role="alert" hidden>
+          <div class="live-error-copy">
+            <strong>Motivo do encerramento:</strong>
+            <span id="live-error-text"></span>
+          </div>
+          <button type="button" class="btn btn-ghost btn-sm" id="live-error-config-btn">Abrir configuração do ambiente</button>
         </div>
 
         <div class="live-grid">

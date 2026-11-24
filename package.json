@@ -50,7 +50,8 @@
     "powerbi:agy": "npm run build && node scripts/powerbi/run.mjs --harness agy --level all",
     "multiapp:claude": "npm run build && node scripts/multiapp/run.mjs --harness claude",
     "multiapp:agy": "npm run build && node scripts/multiapp/run.mjs --harness agy",
-    "app": "npm run build && node app/server.mjs",
+    "app": "node app/desktop.mjs",
+    "app:server": "node app/desktop.mjs --no-window",
     "harness:run": "npm run build && node scripts/harness-run.mjs",
     "fast:run": "npm run build && node scripts/fast-run.mjs"
   },

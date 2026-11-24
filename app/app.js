@@ -4,6 +4,8 @@ const APP_TOKEN = params.get('token') ?? '';
 const state = {
   screen: 'new',
   monitors: [],
+  preflight: null,
+  harnessChosenManually: false,
   pendingTask: null,
   currentRun: null,
   steps: [],
@@ -20,6 +22,25 @@ const els = {
   globalStatus: document.getElementById('global-status-pill'),
   navTabs: [...document.querySelectorAll('.nav-tab')],
   screens: [...document.querySelectorAll('[data-screen-panel]')],
+
+  // Preflight / Ambiente
+  preflightStatusPill: document.getElementById('preflight-status-pill'),
+  preflightSummaryText: document.getElementById('preflight-summary-text'),
+  preflightRefreshBtn: document.getElementById('preflight-refresh-btn'),
+  preflightToggleBtn: document.getElementById('preflight-toggle-btn'),
+  preflightChips: document.getElementById('preflight-chips'),
+  preflightDrawer: document.getElementById('preflight-drawer'),
+  installClaudeBtn: document.getElementById('install-claude-btn'),
+  installChromiumBtn: document.getElementById('install-chromium-btn'),
+  preflightInstallStatus: document.getElementById('preflight-install-status'),
+  preflightInstallOutput: document.getElementById('preflight-install-output'),
+  preflightConfigForm: document.getElementById('preflight-config-form'),
+  cfgClaudeBin: document.getElementById('cfg-claude-bin'),
+  cfgAgyBin: document.getElementById('cfg-agy-bin'),
+  cfgOllamaUrl: document.getElementById('cfg-ollama-url'),
+  cfgLocalModel: document.getElementById('cfg-local-model'),
+  saveConfigBtn: document.getElementById('save-config-btn'),
+  preflightHints: document.getElementById('preflight-hints'),
 
   // Screen 1: New task
   newTaskForm: document.getElementById('new-task-form'),
@@ -50,6 +71,9 @@ const els = {
   liveModeBadge: document.getElementById('live-mode-badge'),
   liveStepsBadge: document.getElementById('live-steps-badge'),
   liveSseBadge: document.getElementById('live-sse-badge'),
+  liveErrorBanner: document.getElementById('live-error-banner'),
+  liveErrorText: document.getElementById('live-error-text'),
+  liveErrorConfigBtn: document.getElementById('live-error-config-btn'),
   liveRunIdLabel: document.getElementById('live-run-id-label'),
   followLiveCheckbox: document.getElementById('follow-live-checkbox'),
   liveScreenshotImg: document.getElementById('live-screenshot-img'),
@@ -155,6 +179,7 @@ function setScreen(screenName, { focusHeading = false } = {}) {
 function formatHarness(harness) {
   if (harness === 'claude') return 'Claude Code';
   if (harness === 'agy') return 'Antigravity';
+  if (harness === 'local') return 'Ollama local (fast-run)';
   if (harness === 'replay') return 'Reexecução determinística';
   return harness || '—';
 }
@@ -190,6 +215,200 @@ function syncMonitorFieldState() {
     els.monitorHint.textContent = 'Seleção de monitor usada apenas no modo Desktop real.';
   } else if (state.monitors.length > 0) {
     els.monitorHint.textContent = `${state.monitors.length} monitor(es) disponível(is) via list_monitors.`;
+  }
+}
+
+function togglePreflightDrawer(open) {
+  const isOpen = Boolean(open);
+  els.preflightDrawer.hidden = !isOpen;
+  els.preflightToggleBtn.setAttribute('aria-expanded', String(isOpen));
+  els.preflightToggleBtn.textContent = isOpen ? 'Ocultar configuração' : 'Configurar caminhos';
+}
+
+function createPreflightChip(label, variant = 'subtle', title = '') {
+  const span = document.createElement('span');
+  span.className = `pill pill-${variant}`;
+  span.textContent = label;
+  if (title) span.title = title;
+  return span;
+}
+
+function appendHintBox(container, title, lines = []) {
+  const box = document.createElement('div');
+  box.className = 'preflight-hint-box';
+  const strong = document.createElement('strong');
+  strong.textContent = title;
+  box.appendChild(strong);
+  for (const item of lines) {
+    if (item.code) {
+      const code = document.createElement('code');
+      code.className = 'preflight-hint-code';
+      code.textContent = item.code;
+      box.appendChild(code);
+    } else if (item.text) {
+      const p = document.createElement('span');
+      p.textContent = item.text;
+      box.appendChild(p);
+    }
+  }
+  container.appendChild(box);
+}
+
+function renderPreflight(pf, { isInitial = false } = {}) {
+  state.preflight = pf;
+  const h = pf.harnesses ?? {};
+  const claude = h.claude ?? {};
+  const agy = h.agy ?? {};
+  const local = h.local ?? {};
+
+  els.preflightStatusPill.className = `pill ${pf.ready ? 'pill-success' : 'pill-warning'}`;
+  els.preflightStatusPill.textContent = pf.ready ? 'Ambiente pronto' : 'Configuração necessária';
+  els.preflightSummaryText.textContent = pf.ready
+    ? `Pronto com ${formatHarness(pf.recommendedHarness)} · ${pf.desktop?.note || ''}`
+    : 'Nenhum harness de IA detectado ainda. Instale o Claude Code localmente ou informe o caminho abaixo.';
+
+  els.preflightChips.textContent = '';
+  els.preflightChips.append(
+    createPreflightChip(`Node ${pf.node?.version ?? '?'}`, pf.node?.ok ? 'success' : 'danger', pf.node?.path || ''),
+    createPreflightChip(pf.build?.distReady ? 'Build pronto' : 'Build pendente', pf.build?.distReady ? 'success' : 'danger'),
+    createPreflightChip(
+      pf.build?.rustWorker ? 'Desktop Rust' : `Desktop ${pf.desktop?.sessionType || pf.platform}`,
+      pf.desktop?.ready ? 'success' : 'warning',
+      pf.desktop?.note || '',
+    ),
+    createPreflightChip(
+      `Claude Code${claude.available ? '' : ' (ausente)'}`,
+      claude.available ? 'success' : 'subtle',
+      claude.path || claude.error || '',
+    ),
+    createPreflightChip(
+      `Antigravity (agy)${agy.available ? '' : ' (ausente)'}`,
+      agy.available ? 'success' : 'subtle',
+      agy.path || agy.error || '',
+    ),
+    createPreflightChip(
+      local.available ? `Ollama (${local.model})` : 'Ollama local (offline)',
+      local.available ? 'success' : 'subtle',
+      local.url || '',
+    ),
+    createPreflightChip(
+      pf.playwright?.chromiumInstalled ? 'Chromium Playwright' : (pf.browser ? `App: ${pf.browser.name}` : 'Chromium ausente'),
+      (pf.playwright?.chromiumInstalled || pf.browser) ? 'success' : 'warning',
+      pf.playwright?.executablePath || pf.browser?.command || '',
+    ),
+  );
+
+  // Annotate harness selector options and pick recommended harness on first load.
+  const opts = [...els.harnessSelect.options];
+  const optClaude = opts.find(o => o.value === 'claude');
+  const optAgy = opts.find(o => o.value === 'agy');
+  const optLocal = opts.find(o => o.value === 'local');
+  if (optClaude) optClaude.textContent = `Claude Code (${claude.available ? 'pronto' : 'não instalado'})`;
+  if (optAgy) optAgy.textContent = `Antigravity (agy) (${agy.available ? 'pronto' : 'não instalado'})`;
+  if (optLocal) optLocal.textContent = `Ollama local (fast-run) (${local.available ? `pronto · ${local.model}` : 'não detectado'})`;
+
+  if (!state.harnessChosenManually && pf.recommendedHarness) {
+    els.harnessSelect.value = pf.recommendedHarness;
+  }
+
+  // Sync config form inputs from persisted app-config.json
+  const cfg = pf.config ?? {};
+  els.cfgClaudeBin.value = cfg.claudeBin ?? '';
+  els.cfgAgyBin.value = cfg.agyBin ?? '';
+  els.cfgOllamaUrl.value = cfg.ollamaUrl ?? '';
+  els.cfgLocalModel.value = cfg.localVlmModel ?? '';
+
+  els.installClaudeBtn.textContent = claude.available ? 'Reinstalar Claude Code local' : 'Instalar Claude Code localmente';
+  els.installClaudeBtn.className = `btn btn-sm ${claude.available ? 'btn-ghost' : 'btn-primary'}`;
+  els.installChromiumBtn.textContent = pf.playwright?.chromiumInstalled ? 'Reinstalar Chromium (fixture)' : 'Instalar Chromium (fixture)';
+
+  els.preflightHints.textContent = '';
+  if (!pf.desktop?.ready && pf.desktop?.installCmd) {
+    appendHintBox(els.preflightHints, 'Ubuntu Wayland — dependências do desktop:', [
+      { text: pf.desktop.note },
+      { code: pf.desktop.installCmd },
+    ]);
+  }
+  if (!pf.ready) {
+    appendHintBox(els.preflightHints, 'Como preparar este PC rapidamente:', [
+      { text: '1) Clique em "Instalar Claude Code localmente" acima (instala em artifacts/tools sem alterar o sistema global) e depois faça login com "claude" no terminal, OU' },
+      { text: '2) Se já usa Antigravity CLI (agy) ou Claude Code, informe o caminho completo do executável acima e salve, OU' },
+      { text: '3) Inicie o Ollama localmente (ollama pull lfm3-vl) e selecione "Ollama local (fast-run)".' },
+    ]);
+  }
+  if (pf.mcpCommands) {
+    appendHintBox(els.preflightHints, 'Comandos MCP para esta máquina (se for conectar no terminal):', [
+      { code: pf.mcpCommands.claude },
+      { code: pf.mcpCommands.agy },
+    ]);
+  }
+
+  if (isInitial && !pf.ready) {
+    togglePreflightDrawer(true);
+  }
+}
+
+async function loadPreflight({ isInitial = false } = {}) {
+  els.preflightRefreshBtn.disabled = true;
+  try {
+    const pf = await apiRequest('/api/preflight');
+    renderPreflight(pf, { isInitial });
+  } catch (error) {
+    els.preflightStatusPill.className = 'pill pill-danger';
+    els.preflightStatusPill.textContent = 'Erro no diagnóstico';
+    els.preflightSummaryText.textContent = error.message;
+  } finally {
+    els.preflightRefreshBtn.disabled = false;
+  }
+}
+
+async function handleInstallTool(target) {
+  els.installClaudeBtn.disabled = true;
+  els.installChromiumBtn.disabled = true;
+  els.preflightInstallStatus.textContent = target === 'claude'
+    ? 'Instalando @anthropic-ai/claude-code em artifacts/tools…'
+    : 'Baixando Chromium do Playwright…';
+  els.preflightInstallOutput.hidden = true;
+  try {
+    const res = await apiRequest('/api/preflight/install', {
+      method: 'POST',
+      body: { target },
+    });
+    if (res.output) {
+      els.preflightInstallOutput.textContent = res.output;
+      els.preflightInstallOutput.hidden = false;
+    }
+    if (res.preflight) renderPreflight(res.preflight);
+    els.preflightInstallStatus.textContent = 'Instalação concluída.';
+    showToast(target === 'claude' ? 'Claude Code instalado localmente em artifacts/tools.' : 'Chromium instalado.');
+  } catch (error) {
+    els.preflightInstallStatus.textContent = `Falha: ${error.message}`;
+    showToast(error.message, true);
+  } finally {
+    els.installClaudeBtn.disabled = false;
+    els.installChromiumBtn.disabled = false;
+  }
+}
+
+async function handleSavePreflightConfig(event) {
+  event.preventDefault();
+  els.saveConfigBtn.disabled = true;
+  try {
+    const res = await apiRequest('/api/preflight/config', {
+      method: 'POST',
+      body: {
+        claudeBin: els.cfgClaudeBin.value,
+        agyBin: els.cfgAgyBin.value,
+        ollamaUrl: els.cfgOllamaUrl.value,
+        localVlmModel: els.cfgLocalModel.value,
+      },
+    });
+    if (res.preflight) renderPreflight(res.preflight);
+    showToast('Configuração de caminhos salva em artifacts/app-config.json.');
+  } catch (error) {
+    showToast(error.message, true);
+  } finally {
+    els.saveConfigBtn.disabled = false;
   }
 }
 
@@ -320,6 +539,14 @@ function renderRunHeader(run) {
 
   const canSave = state.steps.length > 0 && run.status !== 'running';
   els.saveRunBar.hidden = !canSave;
+
+  if (run.error) {
+    els.liveErrorText.textContent = run.error;
+    els.liveErrorBanner.hidden = false;
+  } else {
+    els.liveErrorText.textContent = '';
+    els.liveErrorBanner.hidden = true;
+  }
 }
 
 function showScreenshotForStep(step) {
@@ -714,7 +941,34 @@ function wireEvents() {
     btn.addEventListener('click', () => setScreen(btn.dataset.jumpScreen, { focusHeading: true }));
   });
 
-  els.modeSelect.addEventListener('change', syncMonitorFieldState);
+  els.preflightRefreshBtn.addEventListener('click', () => loadPreflight());
+  els.preflightToggleBtn.addEventListener('click', () => togglePreflightDrawer(els.preflightDrawer.hidden));
+  els.installClaudeBtn.addEventListener('click', () => handleInstallTool('claude'));
+  els.installChromiumBtn.addEventListener('click', () => handleInstallTool('chromium'));
+  els.preflightConfigForm.addEventListener('submit', handleSavePreflightConfig);
+
+  els.harnessSelect.addEventListener('change', () => {
+    state.harnessChosenManually = true;
+    const h = els.harnessSelect.value;
+    if (h === 'local' && els.modeSelect.value === 'browser') {
+      els.modeSelect.value = 'desktop';
+      syncMonitorFieldState();
+      showToast('Ollama local (fast-run) usa apenas o modo Desktop real.');
+    }
+    const info = state.preflight?.harnesses?.[h];
+    if (info && !info.available) {
+      togglePreflightDrawer(true);
+      showToast(`${formatHarness(h)} não está pronto neste PC. Configure ou instale no painel Ambiente acima.`, true);
+    }
+  });
+
+  els.modeSelect.addEventListener('change', () => {
+    if (els.modeSelect.value === 'browser' && els.harnessSelect.value === 'local') {
+      els.modeSelect.value = 'desktop';
+      showToast('Ollama local (fast-run) está disponível apenas no modo Desktop real.', true);
+    }
+    syncMonitorFieldState();
+  });
   els.refreshMonitorsBtn.addEventListener('click', () => loadMonitors({ probe: true }));
   els.newTaskForm.addEventListener('submit', handleNewTaskSubmit);
 
@@ -725,6 +979,10 @@ function wireEvents() {
 
   els.stopRunBtn.addEventListener('click', handleStopRun);
   els.saveRunBtn.addEventListener('click', handleSaveRun);
+  els.liveErrorConfigBtn.addEventListener('click', () => {
+    setScreen('new', { focusHeading: true });
+    togglePreflightDrawer(true);
+  });
 
   els.refreshTasksBtn.addEventListener('click', () => {
     loadSavedTasks().then(() => showToast('Lista de tarefas atualizada.')).catch(err => showToast(err.message, true));
@@ -740,7 +998,7 @@ function wireEvents() {
 async function init() {
   buildAsciiBackdrop();
   wireEvents();
-  await Promise.allSettled([loadMonitors({ probe: false }), loadSavedTasks()]);
+  await Promise.allSettled([loadPreflight({ isInitial: true }), loadMonitors({ probe: false }), loadSavedTasks()]);
 
   // Reattach to an active run if page was reloaded while a run is live.
   try {

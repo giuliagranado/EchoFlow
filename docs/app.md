@@ -148,12 +148,38 @@ O visual adota tema escuro **liquid glass** (painéis translúcidos com `backdro
 
 ---
 
-## Como iniciar o app
+## Como iniciar o app (Modo aplicativo desktop e modo servidor)
 
-Após compilar o servidor MCP (`npm run build`):
+### Modo aplicativo desktop (recomendado — Windows e Linux)
+
+O comando abaixo verifica Node ≥ 20, executa automaticamente `npm ci` e `npm run build` caso faltem ou estejam desatualizados, enriquece o `PATH` com diretórios padrão de Node/harnesses (`nvm`, `fnm`, `volta`, `npm`, `.gemini/bin`, `.claude/bin`, `artifacts/tools`), inicia o servidor local em `127.0.0.1` e abre uma janela dedicada do aplicativo (Edge, Chrome, Brave ou Chromium do Playwright em `--app=` com perfil isolado):
 
 ```sh
-node app/server.mjs
+npm run app
+```
+
+Atalhos diretos na raiz do repositório (sem precisar abrir terminal ou saber comandos):
+
+- **Windows:** clique duas vezes em [`EchoFlow.vbs`](../EchoFlow.vbs) (abre sem janela de terminal quando já compilado) ou execute [`EchoFlow.cmd`](../EchoFlow.cmd).
+- **Linux:** execute [`./EchoFlow.sh`](../EchoFlow.sh) (ou use o lançador de aplicativos criado por `scripts/install.sh`).
+
+Ao fechar a janela do aplicativo, o servidor local e o perfil temporário da janela são encerrados automaticamente.
+
+### Pré-voo automático e configuração local (`app/env-setup.mjs`)
+
+Ao abrir a Tela 1, o painel **Ambiente** consulta `GET /api/preflight` e exibe o estado real de Node, `dist/`, backend desktop (Win32/Rust ou Ubuntu Wayland PipeWire), Claude Code (`claude`), Antigravity (`agy`), Ollama local (`fast-run`) e Chromium.
+
+- **Instalação com 1 clique:** caso `claude` ou o Chromium do Playwright não estejam presentes, é possível instalá-los localmente em `artifacts/tools` diretamente pelo painel sem alterar o `PATH` global do sistema.
+- **Caminhos personalizados:** os caminhos salvos via interface ficam exclusivamente em `artifacts/app-config.json` (ignorado pelo Git).
+- **Ollama local (`fast-run`):** quando o Ollama estiver ativo em `http://127.0.0.1:11434`, o seletor de harness habilita a opção **Ollama local (fast-run)** no modo Desktop real.
+
+### Modo servidor apenas (sem abrir janela)
+
+```sh
+npm run app:server
+# ou diretamente:
+node app/desktop.mjs --no-window
+node app/server.mjs --port 4330
 ```
 
 O terminal imprime o endereço completo com o token da sessão:
@@ -162,18 +188,13 @@ O terminal imprime o endereço completo com o token da sessão:
 http://127.0.0.1:4320/?token=<token-aleatorio>
 ```
 
-Abra esse endereço no navegador. Para trocar a porta:
-
-```sh
-node app/server.mjs --port 4330
-```
-
 Variáveis de ambiente opcionais:
 
-- `ECHOFLOW_APP_PORT`: porta local em `127.0.0.1` (padrão `4320`).
+- `ECHOFLOW_APP_PORT`: porta local em `127.0.0.1` (padrão `4320`, ou porta livre automática no `desktop.mjs` se `4320` estiver ocupada).
 - `ECHOFLOW_TASKS_DIR`: diretório onde `task.json` salvos são lidos/gravados (padrão `artifacts/tasks`).
 - `ECHOFLOW_APP_RUNS_DIR`: diretório onde auditorias de execução ao vivo são gravadas (padrão `artifacts/app-runs`).
-- `ECHOFLOW_CLAUDE_BIN` / `ECHOFLOW_AGY_BIN`: sobrescreve o binário do harness (usado em testes com harness simulado).
+- `ECHOFLOW_CLAUDE_BIN` / `ECHOFLOW_AGY_BIN`: sobrescreve o binário do harness.
+- `ECHOFLOW_OLLAMA_URL` / `ECHOFLOW_LOCAL_VLM_MODEL`: sobrescreve o endpoint e modelo do Ollama local.
 
 ---
 
@@ -199,4 +220,4 @@ bash scripts/install.sh
 bash scripts/install.sh --yes
 ```
 
-Ambos verificam Node.js ≥ 20, executam `npm ci`, `npx playwright install chromium`, `npm run build`, exibem os comandos de configuração dos harnesses e perguntam antes de criar o atalho para `node app/server.mjs` (salvo `-Yes` / `--yes`).
+Ambos verificam Node.js ≥ 20, executam `npm ci`, `npx playwright install chromium`, `npm run build`, exibem os comandos de configuração dos harnesses e perguntam antes de criar o atalho para o aplicativo (`EchoFlow.vbs` no Menu Iniciar do Windows; `EchoFlow.sh` com ícone [`app/icon.svg`](../app/icon.svg) e `Terminal=false` no Ubuntu, salvo `-Yes` / `--yes`).

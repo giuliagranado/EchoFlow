@@ -64,24 +64,26 @@ try {
   Pop-Location
 }
 
-# 6. Criar atalho para o EchoFlow App (node app/server.mjs) — pergunta antes, salvo -Yes
+# 6. Criar atalho para o EchoFlow App (app/desktop.mjs) — pergunta antes, salvo -Yes
 $createShortcut = $false
 if ($NoShortcut) {
   $createShortcut = $false
 } elseif ($Yes) {
   $createShortcut = $true
 } else {
-  $answer = Read-Host "`nDeseja criar o atalho do EchoFlow App (node app/server.mjs)? [s/N]"
+  $answer = Read-Host "`nDeseja criar o atalho do EchoFlow App? [s/N]"
   if ($answer -match '^(s|sim|y|yes)$') {
     $createShortcut = $true
   }
 }
 
 if ($createShortcut) {
-  $serverScript = Join-Path $RepoRoot 'app\server.mjs'
+  $desktopLauncher = Join-Path $RepoRoot 'app\desktop.mjs'
+  $vbsLauncher = Join-Path $RepoRoot 'EchoFlow.vbs'
+  $wscriptExe = Join-Path $env:WINDIR 'System32\wscript.exe'
   if ($LocalCmd) {
     $cmdPath = Join-Path $RepoRoot 'EchoFlow-App.cmd'
-    $cmdContent = "@echo off`r`ncd /d `"$RepoRoot`"`r`n`"$($nodeCmd.Source)`" `"$serverScript`" %*`r`n"
+    $cmdContent = "@echo off`r`ncd /d `"$RepoRoot`"`r`n`"$($nodeCmd.Source)`" `"$desktopLauncher`" %*`r`n"
     Set-Content -Path $cmdPath -Value $cmdContent -Encoding Ascii
     Write-Host "Atalho local criado/atualizado (idempotente): $cmdPath" -ForegroundColor Green
   } else {
@@ -90,22 +92,27 @@ if ($createShortcut) {
       $lnkPath = Join-Path $startMenuDir 'EchoFlow.lnk'
       $shell = New-Object -ComObject WScript.Shell
       $shortcut = $shell.CreateShortcut($lnkPath)
-      $shortcut.TargetPath = $nodeCmd.Source
-      $shortcut.Arguments = "`"$serverScript`""
+      if ((Test-Path $vbsLauncher) -and (Test-Path $wscriptExe)) {
+        $shortcut.TargetPath = $wscriptExe
+        $shortcut.Arguments = "`"$vbsLauncher`""
+      } else {
+        $shortcut.TargetPath = $nodeCmd.Source
+        $shortcut.Arguments = "`"$desktopLauncher`""
+      }
       $shortcut.WorkingDirectory = $RepoRoot
       $shortcut.Description = 'EchoFlow — App local (127.0.0.1)'
       $shortcut.Save()
       Write-Host "Atalho no Menu Iniciar criado/atualizado (idempotente): $lnkPath" -ForegroundColor Green
     } else {
       $cmdPath = Join-Path $RepoRoot 'EchoFlow-App.cmd'
-      $cmdContent = "@echo off`r`ncd /d `"$RepoRoot`"`r`n`"$($nodeCmd.Source)`" `"$serverScript`" %*`r`n"
+      $cmdContent = "@echo off`r`ncd /d `"$RepoRoot`"`r`n`"$($nodeCmd.Source)`" `"$desktopLauncher`" %*`r`n"
       Set-Content -Path $cmdPath -Value $cmdContent -Encoding Ascii
       Write-Host "Menu Iniciar indisponível; atalho .cmd criado/atualizado: $cmdPath" -ForegroundColor Green
     }
   }
 } else {
   Write-Host "`nAtalho não criado. Para abrir o app manualmente, execute:" -ForegroundColor Yellow
-  Write-Host "  node app/server.mjs"
+  Write-Host "  npm run app"
 }
 
 Write-Host "`nInstalação concluída com sucesso." -ForegroundColor Green

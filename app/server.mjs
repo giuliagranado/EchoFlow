@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { watch } from 'node:fs';
+import { existsSync, realpathSync, watch } from 'node:fs';
 import { copyFile, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
@@ -11,9 +11,21 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { createAcceptanceServer } from '../scripts/acceptance-server.mjs';
 import { killProcessTree, runHarnessGoal } from '../scripts/harness-run.mjs';
 import { AgyAcpSessionHost, supportsAgyAcp } from '../scripts/acp-client.mjs';
-import { resolveHarnessBinary } from '../scripts/claude-desktop-autonomous.mjs';
+import { resolveAgyBinary, resolveClaudeBinary, resolveHarnessBinary } from '../scripts/claude-desktop-autonomous.mjs';
+import { runFast } from '../scripts/fast-run.mjs';
+import { DesktopSession } from '../dist/desktop.js';
 import { PROFILE_NAMES } from '../dist/profiles.js';
 import { recordTask, replayTask, slugify, validateTask } from '../scripts/task.mjs';
+import {
+  applyAppConfigToEnv,
+  augmentProcessPath,
+  defaultConfigPath,
+  DEFAULT_TOOLS_SUBDIR,
+  installLocalTool,
+  loadAppConfig,
+  runPreflight,
+  saveAppConfig,
+} from './env-setup.mjs';
 
 const APP_DIR = fileURLToPath(new URL('./', import.meta.url));
 const REPO_ROOT = fileURLToPath(new URL('../', import.meta.url));
@@ -22,6 +34,13 @@ const MCP_SERVER_ENTRY = resolve(REPO_ROOT, 'dist/index.js');
 
 const MAX_BODY_BYTES = 256 * 1024;
 const SSE_POLL_MS = 150;
+
+function imageContentType(filename) {
+  const lower = String(filename ?? '').toLowerCase();
+  if (lower.endsWith('.png')) return 'image/png';
+  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+  return null;
+}
 
 export function isLoopbackHost(hostHeader) {
   if (typeof hostHeader !== 'string' || !hostHeader.trim()) return false;
@@ -168,18 +187,18 @@ export function normalizeAuditLine(record, index, runId) {
   };
 }
 
-async function queryMonitorsViaMcp({ probe = false } = {}) {
+async function queryMonitorsViaMcp({ probe = false, env = process.env } = {}) {
   const fallback = [{ id: 0, primary: true, width: null, height: null, deviceName: 'Monitor 0 (padrão)' }];
-  if (!probe && process.platform !== 'win32' && process.env.ECHOFLOW_APP_PROBE_MONITORS !== '1') {
+  if (!probe && process.platform !== 'win32' && env.ECHOFLOW_APP_PROBE_MONITORS !== '1') {
     return {
       monitors: fallback,
       source: 'fallback',
       note: 'No Linux Wayland, clique em "Detectar monitores" para consultar list_monitors (pode pedir permissão do portal).',
     };
   }
-  if (process.env.ECHOFLOW_APP_MONITORS_JSON) {
+  if (env.ECHOFLOW_APP_MONITORS_JSON) {
     try {
-      const parsed = JSON.parse(process.env.ECHOFLOW_APP_MONITORS_JSON);
+      const parsed = JSON.parse(env.ECHOFLOW_APP_MONITORS_JSON);
       if (Array.isArray(parsed) && parsed.length > 0) {
         return { monitors: parsed, source: 'env' };
       }
@@ -191,7 +210,7 @@ async function queryMonitorsViaMcp({ probe = false } = {}) {
   const transport = new StdioClientTransport({
     command: process.execPath,
     args: [MCP_SERVER_ENTRY],
-    env: { ...process.env, ECHOFLOW_DESKTOP: '1' },
+    env: { ...env, ECHOFLOW_DESKTOP: '1' },
     stderr: 'pipe',
   });
   let timeoutId;
@@ -223,9 +242,9 @@ async function queryMonitorsViaMcp({ probe = false } = {}) {
   }
 }
 
-async function defaultDesktopStop(run) {
+async function defaultDesktopStop(run, baseEnv = process.env) {
   const client = new Client({ name: 'echoflow-app-stop', version: '0.1.0' });
-  const env = { ...process.env, ECHOFLOW_DESKTOP: '1', ECHOFLOW_HARNESS: 'echoflow-app-stop' };
+  const env = { ...baseEnv, ECHOFLOW_DESKTOP: '1', ECHOFLOW_HARNESS: 'echoflow-app-stop' };
   if (run?.auditDir) env.ECHOFLOW_AUDIT_DIR = run.auditDir;
   const transport = new StdioClientTransport({
     command: process.execPath,
@@ -327,26 +346,51 @@ export function createAppServer(options = {}) {
   const requestedPort = options.port ?? Number(process.env.ECHOFLOW_APP_PORT ?? 4320);
   const runsDir = resolve(options.runsDir ?? process.env.ECHOFLOW_APP_RUNS_DIR ?? resolve(REPO_ROOT, 'artifacts/app-runs'));
   const tasksDir = resolve(options.tasksDir ?? process.env.ECHOFLOW_TASKS_DIR ?? resolve(REPO_ROOT, 'artifacts/tasks'));
+  const configPath = resolve(options.configPath ?? defaultConfigPath(REPO_ROOT));
   const listMonitorsFn = options.listMonitors ?? queryMonitorsViaMcp;
   const onDesktopStopFn = options.onDesktopStop ?? defaultDesktopStop;
   const harnessEnv = options.harnessEnv ?? {};
   const replayTaskFn = options.replayTask ?? replayTask;
   const runHarnessGoalFn = options.runHarnessGoal ?? runHarnessGoal;
+  const preflightFn = options.preflight ?? runPreflight;
+  const installToolFn = options.installTool ?? installLocalTool;
+  const runFastFn = options.runFast ?? runFast;
+  const toolsDir = resolve(REPO_ROOT, DEFAULT_TOOLS_SUBDIR);
+
+  let savedConfig = {};
+  if (!options.skipAutoEnv) {
+    augmentProcessPath({ repoRoot: REPO_ROOT });
+    savedConfig = loadAppConfig(configPath);
+    if (savedConfig.extraPathDirs?.length) {
+      augmentProcessPath({ repoRoot: REPO_ROOT, extraDirs: savedConfig.extraPathDirs });
+    }
+  }
+
+  function effectiveEnv() {
+    const env = { ...process.env };
+    if (!options.skipAutoEnv) {
+      applyAppConfigToEnv(savedConfig, env);
+    }
+    Object.assign(env, harnessEnv);
+    return env;
+  }
 
   // One warm agy ACP host per app instance, created on the first agy run and reused by every later one.
   let acpHost = null;
   function sharedAcpHost() {
     if (acpHost) return acpHost;
-    if ((harnessEnv.ECHOFLOW_AGY_ACP ?? process.env.ECHOFLOW_AGY_ACP) === '0') return null;
-    const bin = options.agyBin ?? harnessEnv.ECHOFLOW_AGY_BIN ?? resolveHarnessBinary('agy').command;
-    if (!supportsAgyAcp(bin, { ...process.env, ...harnessEnv })) return null;
+    const env = effectiveEnv();
+    if (env.ECHOFLOW_AGY_ACP === '0') return null;
+    const bin = options.agyBin ?? env.ECHOFLOW_AGY_BIN ?? resolveHarnessBinary('agy', { env, toolsDir }).command;
+    if (!supportsAgyAcp(bin, env)) return null;
     const HostClass = options.AcpHostClass ?? AgyAcpSessionHost;
-    acpHost = new HostClass({ bin, env: { ...process.env, ...harnessEnv } });
+    acpHost = new HostClass({ bin, env });
     return acpHost;
   }
 
   const runs = new Map();
   let runSeq = 0;
+  let activeInstall = null;
 
   function serializeRun(run) {
     return {
@@ -400,7 +444,11 @@ export function createAppServer(options = {}) {
     run.pollTimer = setInterval(tick, SSE_POLL_MS);
     run.pollTimer.unref?.();
     try {
-      run.fsWatcher = watch(run.auditDir, () => tick());
+      // Resolve Windows 8.3 short paths (e.g. PROFES~1) to canonical paths before fs.watch to avoid libuv fs-event.c assertion.
+      const watchDir = typeof realpathSync.native === 'function'
+        ? realpathSync.native(run.auditDir)
+        : realpathSync(run.auditDir);
+      run.fsWatcher = watch(watchDir, () => tick());
       run.fsWatcher.on('error', () => {});
     } catch {
       // Directory might not exist yet; poll timer will still pick up lines once created.
@@ -433,6 +481,8 @@ export function createAppServer(options = {}) {
       profile: meta.profile ?? null,
       acp: null,
       acpPromise: null,
+      abortController: null,
+      localPromise: null,
       taskId: meta.taskId ?? null,
       fallback: meta.fallback ?? null,
       outDir: meta.outDir ?? null,
@@ -506,15 +556,15 @@ export function createAppServer(options = {}) {
     let assetFiles = new Set();
     try {
       const files = await readdir(assetsDir);
-      assetFiles = new Set(files.filter(f => f.toLowerCase().endsWith('.png')));
+      assetFiles = new Set(files.filter(f => Boolean(imageContentType(f))));
     } catch {
       // No recorded thumbnails sidecar directory.
     }
 
     const steps = task.steps.map((step, index) => {
       const mutation = classifyStepMutation(step);
-      const thumbName = `step-${String(index).padStart(3, '0')}.png`;
-      const hasThumb = assetFiles.has(thumbName);
+      const prefix = `step-${String(index).padStart(3, '0')}`;
+      const thumbName = ['png', 'jpg', 'jpeg'].map(ext => `${prefix}.${ext}`).find(name => assetFiles.has(name)) ?? null;
       return {
         index,
         stepNumber: index + 1,
@@ -524,7 +574,7 @@ export function createAppServer(options = {}) {
         altersContent: mutation.altersContent,
         alterLabel: mutation.label,
         alterReason: mutation.reason,
-        thumbnailUrl: hasThumb
+        thumbnailUrl: thumbName
           ? `/api/tasks/${encodeURIComponent(id)}/thumbnails/${encodeURIComponent(thumbName)}`
           : null,
       };
@@ -553,6 +603,10 @@ export function createAppServer(options = {}) {
       killProcessTree(run.child.pid);
       processKilled = true;
     }
+    if (run.abortController) {
+      run.abortController.abort();
+      processKilled = true;
+    }
     if (run.acpPromise && acpHost) {
       // Cancel the ACP prompt; if the agent ignores it, kill the warm host (recreated lazily next run).
       acpHost.cancelAll();
@@ -566,7 +620,7 @@ export function createAppServer(options = {}) {
     }
     let desktopStop = { ok: true, called: false };
     if (run.mode === 'desktop') {
-      desktopStop = await onDesktopStopFn(run);
+      desktopStop = await onDesktopStopFn(run, effectiveEnv());
     }
     run.status = 'stopped';
     run.finishedAt = run.finishedAt ?? new Date().toISOString();
@@ -599,13 +653,19 @@ export function createAppServer(options = {}) {
       return sendText(res, 401, 'Unauthorized: missing or invalid token');
     }
 
-    // Static assets (HTML/CSS/JS)
+    // Static assets (HTML/CSS/JS/SVG)
     if (req.method === 'GET' && pathname === '/') {
       const html = await readFile(resolve(APP_DIR, 'index.html'), 'utf8');
+      const tok = encodeURIComponent(token);
       const tokenized = html
-        .replace('href="./styles.css"', `href="/styles.css?token=${encodeURIComponent(token)}"`)
-        .replace('src="./app.js"', `src="/app.js?token=${encodeURIComponent(token)}"`);
+        .replace('href="./favicon.svg"', `href="/favicon.svg?token=${tok}"`)
+        .replace('href="./styles.css"', `href="/styles.css?token=${tok}"`)
+        .replace('src="./app.js"', `src="/app.js?token=${tok}"`);
       return sendText(res, 200, tokenized, 'text/html; charset=utf-8');
+    }
+    if (req.method === 'GET' && pathname === '/favicon.svg') {
+      const svg = await readFile(resolve(APP_DIR, 'icon.svg'), 'utf8');
+      return sendText(res, 200, svg, 'image/svg+xml; charset=utf-8');
     }
     if (req.method === 'GET' && pathname === '/styles.css') {
       const css = await readFile(resolve(APP_DIR, 'styles.css'), 'utf8');
@@ -626,9 +686,73 @@ export function createAppServer(options = {}) {
       });
     }
 
+    if (req.method === 'GET' && pathname === '/api/preflight') {
+      const result = await preflightFn({ repoRoot: REPO_ROOT, env: effectiveEnv(), configPath });
+      return sendJson(res, 200, result);
+    }
+
+    if (req.method === 'POST' && pathname === '/api/preflight/config') {
+      const body = await readJsonBody(req);
+      const patch = {};
+      for (const field of ['claudeBin', 'agyBin', 'ollamaUrl', 'localVlmModel']) {
+        if (field in body) patch[field] = typeof body[field] === 'string' ? body[field].trim() : '';
+      }
+      if (patch.claudeBin && !existsSync(patch.claudeBin)) {
+        return sendJson(res, 400, { error: `Caminho do Claude Code não encontrado: ${patch.claudeBin}` });
+      }
+      if (patch.agyBin && !existsSync(patch.agyBin)) {
+        return sendJson(res, 400, { error: `Caminho do Antigravity CLI (agy) não encontrado: ${patch.agyBin}` });
+      }
+      if (patch.ollamaUrl) {
+        let parsed;
+        try {
+          parsed = new URL(patch.ollamaUrl);
+        } catch {
+          parsed = null;
+        }
+        if (!parsed || !['http:', 'https:'].includes(parsed.protocol)) {
+          return sendJson(res, 400, { error: 'URL do Ollama inválida. Use http:// ou https://.' });
+        }
+      }
+      const prevAgy = savedConfig.agyBin;
+      savedConfig = await saveAppConfig(configPath, patch);
+      if (!options.skipAutoEnv && options.configPath === undefined) {
+        applyAppConfigToEnv(savedConfig, process.env, { clearUnset: true });
+      }
+      if ('agyBin' in patch && patch.agyBin !== prevAgy && acpHost) {
+        const oldHost = acpHost;
+        acpHost = null;
+        await oldHost.close().catch(() => {});
+      }
+      const preflight = await preflightFn({ repoRoot: REPO_ROOT, env: effectiveEnv(), configPath });
+      return sendJson(res, 200, { ok: true, config: savedConfig, preflight });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/preflight/install') {
+      const body = await readJsonBody(req);
+      const target = body?.target;
+      if (target !== 'claude' && target !== 'chromium') {
+        return sendJson(res, 400, { error: 'Alvo inválido. Use "claude" ou "chromium".' });
+      }
+      if (activeInstall) {
+        return sendJson(res, 409, { error: `Já existe uma instalação em andamento (${activeInstall}).` });
+      }
+      activeInstall = target;
+      try {
+        const result = await installToolFn({ target, repoRoot: REPO_ROOT, env: effectiveEnv() });
+        if (!options.skipAutoEnv) {
+          augmentProcessPath({ repoRoot: REPO_ROOT, extraDirs: savedConfig.extraPathDirs ?? [] });
+        }
+        const preflight = await preflightFn({ repoRoot: REPO_ROOT, env: effectiveEnv(), configPath });
+        return sendJson(res, 200, { ...result, preflight });
+      } finally {
+        activeInstall = null;
+      }
+    }
+
     if (req.method === 'GET' && pathname === '/api/monitors') {
       const probe = urlObj.searchParams.get('probe') === '1';
-      const result = await listMonitorsFn({ probe });
+      const result = await listMonitorsFn({ probe, env: effectiveEnv() });
       return sendJson(res, 200, result);
     }
 
@@ -652,7 +776,7 @@ export function createAppServer(options = {}) {
       const body = await readJsonBody(req);
       const goal = String(body.goal ?? '').trim();
       const criterion = String(body.criterion ?? '').trim();
-      const harness = body.harness === 'agy' ? 'agy' : (body.harness === 'claude' ? 'claude' : null);
+      const harness = ['claude', 'agy', 'local'].includes(body.harness) ? body.harness : null;
       const mode = body.mode === 'browser' ? 'browser' : (body.mode === 'desktop' ? 'desktop' : null);
       const monitor = Number.isInteger(body.monitor) ? body.monitor : Number.parseInt(String(body.monitor ?? '0'), 10);
       const profile = body.profile === undefined || body.profile === null || body.profile === '' ? null : body.profile;
@@ -661,8 +785,11 @@ export function createAppServer(options = {}) {
       if (profile !== null && !PROFILE_NAMES.includes(profile)) {
         return sendJson(res, 400, { error: `Perfil inválido. Use ${PROFILE_NAMES.join(', ')}.` });
       }
-      if (!harness) return sendJson(res, 400, { error: 'Harness inválido. Use claude ou agy.' });
+      if (!harness) return sendJson(res, 400, { error: 'Harness inválido. Use claude, agy ou local.' });
       if (!mode) return sendJson(res, 400, { error: 'Modo inválido. Use desktop ou browser.' });
+      if (harness === 'local' && mode !== 'desktop') {
+        return sendJson(res, 400, { error: 'Ollama local (fast-run) está disponível apenas no modo Desktop real.' });
+      }
       if (body.criterionConfirmed !== true || !criterion) {
         return sendJson(res, 400, { error: 'Confirme o critério de pronto antes de iniciar a execução.' });
       }
@@ -672,6 +799,25 @@ export function createAppServer(options = {}) {
           error: `Já existe uma execução ativa (${existingActive.id}). Pare-a antes de iniciar outra.`,
           activeRunId: existingActive.id,
         });
+      }
+
+      const runEnv = effectiveEnv();
+      const usesDefaultRunner = !options.runHarnessGoal && !options.AcpHostClass && !options.agyBin;
+      if (usesDefaultRunner && (harness === 'claude' || harness === 'agy')) {
+        try {
+          const resolved = harness === 'claude'
+            ? resolveClaudeBinary({ env: runEnv, toolsDir })
+            : resolveAgyBinary({ env: runEnv, toolsDir });
+          const cmd = resolved.command;
+          if ((cmd.includes('/') || cmd.includes('\\')) && !existsSync(cmd)) {
+            throw new Error(`Executável não encontrado em ${cmd}`);
+          }
+        } catch {
+          const msg = harness === 'claude'
+            ? 'Claude Code (claude) não foi encontrado nesta máquina. Abra "Configurar caminhos" no painel Ambiente para instalá-lo com 1 clique ou informar o caminho do executável.'
+            : 'Antigravity CLI (agy) não foi encontrado nesta máquina. Abra "Configurar caminhos" no painel Ambiente para informar o caminho ou selecione Claude Code / Ollama local.';
+          return sendJson(res, 400, { error: msg });
+        }
       }
 
       const id = `run-${Date.now()}-${++runSeq}`;
@@ -726,6 +872,43 @@ export function createAppServer(options = {}) {
         stopAuditWatcherIfIdle(run);
       };
 
+      const pushRunLog = (stream, chunk) => {
+        const text = String(chunk);
+        const entry = { timestamp: new Date().toISOString(), stream, text };
+        run.logs.push(entry);
+        if (run.logs.length > 200) run.logs.shift();
+        broadcast(run, 'output', entry);
+      };
+
+      if (harness === 'local') {
+        const controller = new AbortController();
+        run.abortController = controller;
+        ensureAuditWatcher(run);
+        const desktop = options.runFast
+          ? undefined
+          : new DesktopSession(undefined, undefined, { steps: 125, sessionMs: 300_000, requestMs: 55_000 }, auditDir, 'fast-local');
+        run.localPromise = runFastFn({
+          goal,
+          profile: profile ?? 'balanced',
+          motor: 'local',
+          monitor: run.monitor,
+          env: runEnv,
+          signal: controller.signal,
+          ...(desktop ? { desktop } : {}),
+          log: evt => pushRunLog('stdout', JSON.stringify(evt) + '\n'),
+        }).then(async result => {
+          pushRunLog('stdout', JSON.stringify(result) + '\n');
+          const ok = result?.status === 'completed';
+          const errMsg = ok ? null : (result?.summary || `Ollama local encerrou com status: ${result?.status ?? 'failed'}`);
+          await finishRun(ok ? 0 : 1, errMsg);
+        }, async err => {
+          const msg = String(err?.message ?? err);
+          pushRunLog('stderr', msg + '\n');
+          await finishRun(1, msg);
+        });
+        return sendJson(res, 201, { run: serializeRun(run) });
+      }
+
       const host = harness === 'agy' ? sharedAcpHost() : null;
       if (host) {
         // In-process so the ACP process stays warm across runs (same args as the CLI path).
@@ -741,19 +924,26 @@ export function createAppServer(options = {}) {
           acpHost: host,
         }).then(async report => {
           run.acp = { warm, ...(report.acp ?? {}) };
-          const entry = { timestamp: new Date().toISOString(), stream: 'stdout', text: JSON.stringify(report) + '\n' };
-          run.logs.push(entry);
-          if (run.logs.length > 200) run.logs.shift();
-          broadcast(run, 'output', entry);
+          pushRunLog('stdout', JSON.stringify(report) + '\n');
+          if (report.error && !report.acp?.sessionId && acpHost === host) {
+            acpHost = null;
+            await host.close?.().catch(() => {});
+          }
           const failed = report.error || report.timedOut || (report.exitCode !== 0 && report.exitCode !== null);
           await finishRun(failed ? (report.exitCode || 1) : 0, report.error ?? null);
-        }, async err => finishRun(1, String(err?.message ?? err)));
+        }, async err => {
+          if (acpHost === host) {
+            acpHost = null;
+            await host.close?.().catch(() => {});
+          }
+          await finishRun(1, String(err?.message ?? err));
+        });
         return sendJson(res, 201, { run: serializeRun(run) });
       }
 
       const child = spawn(process.execPath, cliArgs, {
         cwd: REPO_ROOT,
-        env: { ...process.env, ...harnessEnv },
+        env: runEnv,
         detached: process.platform !== 'win32',
         stdio: ['ignore', 'pipe', 'pipe'],
         windowsHide: true,
@@ -761,15 +951,8 @@ export function createAppServer(options = {}) {
       run.child = child;
       ensureAuditWatcher(run);
 
-      const pushLog = (stream, chunk) => {
-        const text = String(chunk);
-        const entry = { timestamp: new Date().toISOString(), stream, text };
-        run.logs.push(entry);
-        if (run.logs.length > 200) run.logs.shift();
-        broadcast(run, 'output', entry);
-      };
-      child.stdout.on('data', chunk => pushLog('stdout', chunk));
-      child.stderr.on('data', chunk => pushLog('stderr', chunk));
+      child.stdout.on('data', chunk => pushRunLog('stdout', chunk));
+      child.stderr.on('data', chunk => pushRunLog('stderr', chunk));
       child.on('error', err => {
         run.error = String(err?.message ?? err);
       });
@@ -866,20 +1049,22 @@ export function createAppServer(options = {}) {
         const taskPath = resolve(tasksDir, `${id}.json`);
         await writeFile(taskPath, JSON.stringify(task, null, 2) + '\n', 'utf8');
 
-        // Copy recorded PNG thumbnails into sidecar <id>.assets/ for Preview screen.
+        // Copy recorded PNG/JPEG thumbnails into sidecar <id>.assets/ for Preview screen.
         const records = await readAuditRecords(run.auditDir, run.mode);
         const assetsDir = resolve(tasksDir, `${id}.assets`);
         let stepIdx = 0;
         for (const rec of records) {
           const isBrowser = rec?.action && typeof rec.action === 'object';
           if (!isBrowser && rec?.ok === false) continue;
-          const pngFile = isBrowser ? rec.screenshot : (rec.after ?? rec.result?.screenshot);
-          if (typeof pngFile === 'string' && basename(pngFile) === pngFile && pngFile.toLowerCase().endsWith('.png')) {
-            const src = resolve(run.auditDir, pngFile);
+          const imgFile = isBrowser ? rec.screenshot : (rec.after ?? rec.result?.screenshot);
+          const contentType = typeof imgFile === 'string' && basename(imgFile) === imgFile ? imageContentType(imgFile) : null;
+          if (contentType) {
+            const src = resolve(run.auditDir, imgFile);
             const exists = await stat(src).then(() => true, () => false);
             if (exists) {
+              const ext = contentType === 'image/png' ? 'png' : 'jpg';
               await mkdir(assetsDir, { recursive: true });
-              await copyFile(src, resolve(assetsDir, `step-${String(stepIdx).padStart(3, '0')}.png`)).catch(() => {});
+              await copyFile(src, resolve(assetsDir, `step-${String(stepIdx).padStart(3, '0')}.${ext}`)).catch(() => {});
             }
           }
           stepIdx++;
@@ -891,7 +1076,8 @@ export function createAppServer(options = {}) {
       const shotMatch = sub.match(/^screenshots\/([^/]+)$/);
       if (req.method === 'GET' && shotMatch) {
         const file = decodeURIComponent(shotMatch[1]);
-        if (basename(file) !== file || !file.toLowerCase().endsWith('.png')) {
+        const contentType = imageContentType(file);
+        if (basename(file) !== file || !contentType) {
           return sendText(res, 400, 'Invalid screenshot filename');
         }
         const imgPath = resolve(run.auditDir, file);
@@ -901,7 +1087,7 @@ export function createAppServer(options = {}) {
         });
         if (!bytes) return sendText(res, 404, 'Screenshot not found');
         res.writeHead(200, {
-          'Content-Type': 'image/png',
+          'Content-Type': contentType,
           'Content-Length': bytes.length,
           'X-Content-Type-Options': 'nosniff',
           'X-Frame-Options': 'DENY',
@@ -933,7 +1119,8 @@ export function createAppServer(options = {}) {
       if (req.method === 'GET' && thumbMatch) {
         const id = sanitizeId(taskId);
         const file = decodeURIComponent(thumbMatch[1]);
-        if (!id || basename(file) !== file || !file.toLowerCase().endsWith('.png')) {
+        const contentType = imageContentType(file);
+        if (!id || basename(file) !== file || !contentType) {
           return sendText(res, 400, 'Invalid thumbnail path');
         }
         const thumbPath = resolve(tasksDir, `${id}.assets`, file);
@@ -943,7 +1130,7 @@ export function createAppServer(options = {}) {
         });
         if (!bytes) return sendText(res, 404, 'Thumbnail not found');
         res.writeHead(200, {
-          'Content-Type': 'image/png',
+          'Content-Type': contentType,
           'Content-Length': bytes.length,
           'X-Content-Type-Options': 'nosniff',
           'X-Frame-Options': 'DENY',
@@ -1086,6 +1273,7 @@ export function createAppServer(options = {}) {
     async close() {
       for (const run of runs.values()) {
         if (run.child?.pid) killProcessTree(run.child.pid);
+        if (run.abortController) run.abortController.abort();
         if (run.pollTimer) clearInterval(run.pollTimer);
         if (run.fsWatcher) run.fsWatcher.close();
         for (const clientRes of run.clients) {
@@ -1099,6 +1287,7 @@ export function createAppServer(options = {}) {
         acpHost = null;
         await host.close().catch(() => {});
       }
+      server.closeIdleConnections?.();
       await new Promise(resolveClose => server.close(resolveClose));
     },
   };

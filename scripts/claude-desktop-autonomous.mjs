@@ -87,53 +87,189 @@ export function buildClaudeDesktopPrompt({ dual = false, platform = process.plat
   return `${scope} Use ONLY mcp__echoflow__desktop. Do not use shell, file tools, browsers/DOM tools, web search, other MCP servers or subagents. ${consentNote} Choose your own actions and coordinates from the screenshots you receive; none are predetermined. Selecting a monitor does not focus a window: click the intended field before typing. Note that clicking the CSV download link in Chromium may open a download popup/bubble that absorbs the first click on the Reiniciar button; verify the screenshot after clicking Reiniciar and click Reiniciar a second time if the status has not returned to "Aguardando confirmação". Stay within the fixture window(s); if a fixture is not visible, stop and report honestly. Do not move windows, open other apps/sites or interact with personal content. Do not read artifacts or claim you verified file bytes; the outer observer checks outcomes independently. Finish with a concise truthful summary of what you observed.`;
 }
 
-/** Resolves the Claude Code executable from env override, PATH, or local npx cache. */
-export function resolveClaudeBinary({ env = process.env, homeDir = homedir(), platform = process.platform } = {}) {
-  if (env.ECHOFLOW_CLAUDE_BIN) {
-    return { command: env.ECHOFLOW_CLAUDE_BIN, prefixArgs: [] };
-  }
-  const locator = platform === 'win32' ? 'where' : 'which';
-  try {
-    const found = execFileSync(locator, ['claude'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim().split(/\r?\n/)[0];
-    if (found) return { command: found, prefixArgs: [] };
-  } catch {}
-  const npxCache = join(homeDir, '.npm', '_npx');
-  if (existsSync(npxCache)) {
-    const binName = platform === 'win32' ? 'claude.cmd' : 'claude';
-    for (const entry of readdirSync(npxCache)) {
-      const candidate = join(npxCache, entry, 'node_modules', '.bin', binName);
-      if (existsSync(candidate)) return { command: candidate, prefixArgs: [] };
+const REPO_ROOT = fileURLToPath(new URL('../', import.meta.url));
+const WIN_EXT_PRIORITY = ['.exe', '.cmd', '.bat', '.com'];
+
+/** Selects the best match from `where`/`which` output, preferring Windows executables over extensionless POSIX shims. */
+export function pickWhereMatch(stdout, platform = process.platform) {
+  const lines = String(stdout ?? '').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  if (lines.length === 0) return null;
+  if (platform === 'win32') {
+    for (const ext of WIN_EXT_PRIORITY) {
+      const hit = lines.find(l => l.toLowerCase().endsWith(ext));
+      if (hit) return hit;
     }
   }
-  throw new Error('Claude Code CLI not found in ECHOFLOW_CLAUDE_BIN, PATH, or ~/.npm/_npx cache');
+  return lines[0];
 }
 
-/** Resolves the Antigravity CLI (agy) executable from env override, PATH, ~/.gemini/bin, or ~/.local/bin. */
-export function resolveAgyBinary({ env = process.env, homeDir = homedir(), platform = process.platform } = {}) {
-  if (env.ECHOFLOW_AGY_BIN) {
-    return { command: env.ECHOFLOW_AGY_BIN, prefixArgs: [] };
-  }
-  const locator = platform === 'win32' ? 'where' : 'which';
+function parseSemverTuple(name) {
+  const m = String(name ?? '').match(/^v?(\d+)\.(\d+)\.(\d+)/);
+  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : [0, 0, 0];
+}
+
+function listNvmBinDirs(homeDir) {
+  const root = join(homeDir, '.nvm', 'versions', 'node');
+  if (!existsSync(root)) return [];
   try {
-    const found = execFileSync(locator, ['agy'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim().split(/\r?\n/)[0];
-    if (found) return { command: found, prefixArgs: [] };
+    return readdirSync(root)
+      .sort((a, b) => {
+        const av = parseSemverTuple(a);
+        const bv = parseSemverTuple(b);
+        for (let i = 0; i < 3; i++) {
+          if (bv[i] !== av[i]) return bv[i] - av[i];
+        }
+        return b.localeCompare(a);
+      })
+      .map(ver => join(root, ver, 'bin'));
+  } catch {
+    return [];
+  }
+}
+
+function findInNpxCache(homeDir, names) {
+  const npxCache = join(homeDir, '.npm', '_npx');
+  if (!existsSync(npxCache)) return null;
+  try {
+    for (const entry of readdirSync(npxCache)) {
+      for (const name of names) {
+        const candidate = join(npxCache, entry, 'node_modules', '.bin', name);
+        if (existsSync(candidate)) return candidate;
+      }
+    }
   } catch {}
-  const candidates = platform === 'win32'
-    ? [
-        join(homeDir, '.gemini', 'bin', 'agy.cmd'),
-        join(homeDir, '.gemini', 'bin', 'agy.exe'),
-        join(homeDir, '.gemini', 'bin', 'agy'),
-        join(homeDir, '.local', 'bin', 'agy.cmd'),
-        join(homeDir, '.local', 'bin', 'agy.exe'),
-      ]
-    : [
-        join(homeDir, '.gemini', 'bin', 'agy'),
-        join(homeDir, '.local', 'bin', 'agy'),
-      ];
+  return null;
+}
+
+function resolveCandidateDirs({ name, env, homeDir, platform, toolsDir, extraWinDirs = [], extraLinuxHomeDirs = [], extraLinuxSystemDirs = [] }) {
+  const dirs = [];
+  if (toolsDir) dirs.push(join(toolsDir, 'node_modules', '.bin'));
+  if (platform === 'win32') {
+    dirs.push(
+      ...extraWinDirs,
+      join(homeDir, '.local', 'bin'),
+      join(homeDir, 'scoop', 'shims'),
+      join(homeDir, '.volta', 'bin'),
+    );
+    if (env.APPDATA) dirs.push(join(env.APPDATA, 'npm'));
+    if (env.LOCALAPPDATA) dirs.push(join(env.LOCALAPPDATA, 'Microsoft', 'WinGet', 'Links'));
+  } else {
+    dirs.push(
+      ...extraLinuxHomeDirs,
+      join(homeDir, '.local', 'bin'),
+      join(homeDir, '.npm-global', 'bin'),
+      join(homeDir, '.volta', 'bin'),
+      ...listNvmBinDirs(homeDir),
+    );
+    if ((env.PATH ?? '').trim()) {
+      dirs.push('/usr/local/bin', ...extraLinuxSystemDirs);
+    }
+  }
+  const names = platform === 'win32'
+    ? [`${name}.exe`, `${name}.cmd`, `${name}.bat`, name]
+    : [name];
+  const candidates = [];
+  for (const dir of dirs) {
+    for (const n of names) candidates.push(join(dir, n));
+  }
+  return { candidates, npxNames: platform === 'win32' ? [`${name}.cmd`, `${name}.exe`, name] : [name] };
+}
+
+function resolveCliBinary({
+  name,
+  overrideEnvKey,
+  env = process.env,
+  homeDir = homedir(),
+  platform = process.platform,
+  toolsDir,
+  extraWinDirs = [],
+  extraLinuxHomeDirs = [],
+  extraLinuxSystemDirs = [],
+  errorMsg,
+}) {
+  if (env[overrideEnvKey]) {
+    return { command: env[overrideEnvKey], prefixArgs: [] };
+  }
+  const effectiveToolsDir = toolsDir !== undefined
+    ? toolsDir
+    : (env === process.env && homeDir === homedir() ? resolve(REPO_ROOT, 'artifacts', 'tools') : null);
+
+  const hasPath = Boolean((env.PATH ?? env.Path ?? '').trim());
+  if (hasPath) {
+    const locator = platform === 'win32' ? 'where' : 'which';
+    try {
+      const stdout = execFileSync(locator, [name], {
+        env,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+        windowsHide: true,
+      });
+      const found = pickWhereMatch(stdout, platform);
+      if (found) return { command: found, prefixArgs: [] };
+    } catch {}
+  }
+
+  const { candidates, npxNames } = resolveCandidateDirs({
+    name,
+    env,
+    homeDir,
+    platform,
+    toolsDir: effectiveToolsDir,
+    extraWinDirs,
+    extraLinuxHomeDirs,
+    extraLinuxSystemDirs,
+  });
   for (const candidate of candidates) {
     if (existsSync(candidate)) return { command: candidate, prefixArgs: [] };
   }
-  throw new Error('Antigravity CLI (agy) not found in ECHOFLOW_AGY_BIN, PATH, ~/.gemini/bin, or ~/.local/bin');
+  const npxFound = findInNpxCache(homeDir, npxNames);
+  if (npxFound) return { command: npxFound, prefixArgs: [] };
+  throw new Error(errorMsg);
+}
+
+/** Resolves the Claude Code executable from env override, PATH, standard install dirs, artifacts/tools, or local npx cache. */
+export function resolveClaudeBinary({ env = process.env, homeDir = homedir(), platform = process.platform, toolsDir } = {}) {
+  return resolveCliBinary({
+    name: 'claude',
+    overrideEnvKey: 'ECHOFLOW_CLAUDE_BIN',
+    env,
+    homeDir,
+    platform,
+    toolsDir,
+    extraWinDirs: [
+      join(homeDir, '.claude', 'local'),
+      join(homeDir, '.claude', 'bin'),
+      ...(env.LOCALAPPDATA ? [join(env.LOCALAPPDATA, 'Programs', 'claude-code')] : []),
+    ],
+    extraLinuxHomeDirs: [
+      join(homeDir, '.claude', 'local'),
+      join(homeDir, '.claude', 'bin'),
+    ],
+    errorMsg: 'Claude Code CLI not found in ECHOFLOW_CLAUDE_BIN, PATH, standard install paths, or ~/.npm/_npx cache',
+  });
+}
+
+/** Resolves the Antigravity CLI (agy) executable from env override, PATH, standard install dirs, artifacts/tools, or npx cache. */
+export function resolveAgyBinary({ env = process.env, homeDir = homedir(), platform = process.platform, toolsDir } = {}) {
+  return resolveCliBinary({
+    name: 'agy',
+    overrideEnvKey: 'ECHOFLOW_AGY_BIN',
+    env,
+    homeDir,
+    platform,
+    toolsDir,
+    extraWinDirs: [
+      join(homeDir, '.gemini', 'bin'),
+      join(homeDir, '.gemini', 'antigravity', 'bin'),
+      ...(env.APPDATA ? [join(env.APPDATA, 'Antigravity', 'bin')] : []),
+    ],
+    extraLinuxHomeDirs: [
+      join(homeDir, '.gemini', 'bin'),
+      join(homeDir, '.gemini', 'antigravity', 'bin'),
+    ],
+    extraLinuxSystemDirs: ['/opt/antigravity/bin'],
+    errorMsg: 'Antigravity CLI (agy) not found in ECHOFLOW_AGY_BIN, PATH, ~/.gemini/bin, or ~/.local/bin',
+  });
 }
 
 /** Resolves a harness executable ('claude' | 'agy' | other) with graceful fallback to the bare command name. */

@@ -100,23 +100,31 @@ if [ "$CREATE_SHORTCUT" -eq 1 ]; then
   APP_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
   mkdir -p "$APP_DIR"
   DESKTOP_FILE="$APP_DIR/echoflow.desktop"
+  if [ -f "$REPO_ROOT/EchoFlow.sh" ]; then
+    chmod +x "$REPO_ROOT/EchoFlow.sh"
+    EXEC_LINE="\"$REPO_ROOT/EchoFlow.sh\""
+  else
+    EXEC_LINE="\"$NODE_BIN\" \"$REPO_ROOT/app/desktop.mjs\""
+  fi
   cat > "$DESKTOP_FILE" <<EOF
 [Desktop Entry]
 Type=Application
 Name=EchoFlow
 Comment=Controle local observável do computador (127.0.0.1)
-Exec="$NODE_BIN" "$REPO_ROOT/app/server.mjs"
+Exec=$EXEC_LINE
 Path=$REPO_ROOT
-Terminal=true
+Icon=$REPO_ROOT/app/icon.svg
+Terminal=false
 Categories=Utility;Development;
 StartupNotify=false
+StartupWMClass=EchoFlow
 EOF
   chmod 644 "$DESKTOP_FILE"
   echo "Lançador criado/atualizado (idempotente): $DESKTOP_FILE"
 else
   echo ""
   echo "Lançador não criado. Para abrir o app manualmente, execute:"
-  echo "  node app/server.mjs"
+  echo "  ./EchoFlow.sh"
 fi
 
 echo ""
