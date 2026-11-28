@@ -1,0 +1,335 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>EchoFlow</title>
+  <meta name="description" content="Servidor MCP local que deixa Antigravity, Claude Code e Codex operarem o desktop Windows e Ubuntu Wayland com roteamento barato, consentimento, parada imediata e auditoria.">
+  <meta name="theme-color" content="#0b0d11">
+  <meta name="color-scheme" content="dark">
+  <link rel="icon" type="image/svg+xml" href="./assets/logo.svg">
+  <link rel="apple-touch-icon" href="./assets/logo-180.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <a class="skip" href="#conteudo">Pular para o conteúdo</a>
+  <div class="lens" id="lens" aria-hidden="true"><span id="lens-tag">Agente no controle, monitor 0</span></div>
+
+  <header class="bar" id="bar">
+    <div class="bar-inner">
+      <a class="brand" href="#topo" aria-label="EchoFlow, início">
+        <img src="./assets/logo.svg" alt="" width="28" height="28">
+        <span>EchoFlow</span>
+      </a>
+      <nav aria-label="Seções">
+        <ul class="nav">
+          <li><a href="#roteador">Roteador</a></li>
+          <li><a href="#provas">Provas</a></li>
+          <li><a href="#controle">Controle</a></li>
+          <li><a href="#instalar">Instalar</a></li>
+        </ul>
+      </nav>
+      <a class="bar-gh" href="https://github.com/giuliagranado/EchoFlow" rel="noopener">
+        GitHub
+        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M5 3h8v8M13 3 3 13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </a>
+    </div>
+  </header>
+
+  <main id="conteudo">
+    <!-- Hero: the session as a route ------------------------------------- -->
+    <section class="hero" id="topo" aria-labelledby="hero-title">
+      <div class="hero-copy">
+        <h1 id="hero-title">Agentes de IA operando o seu desktop, sob o seu controle.</h1>
+        <p class="lede">EchoFlow é um servidor MCP local que conecta Antigravity, Claude Code e Codex a programas sem API no Windows e no Ubuntu Wayland. Cada passo segue o caminho mais barato que é seguro, e tudo fica registrado.</p>
+        <div class="actions">
+          <button class="btn btn-primary" type="button" id="run">
+            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M5 3.5v9l7-4.5z" fill="currentColor"/></svg>
+            <span id="run-label">Executar a sessão</span>
+          </button>
+          <a class="btn btn-quiet" href="#instalar">Instalar</a>
+        </div>
+        <p class="fine">Código aberto, licença MIT. Versão 0.3.0.</p>
+      </div>
+
+      <figure class="map" aria-labelledby="map-caption">
+        <div class="map-head">
+          <figcaption id="map-caption">Uma sessão do cenário de aceitação, passo a passo</figcaption>
+          <span class="tag">Simulação</span>
+        </div>
+        <svg class="map-svg" id="map-svg" role="img" aria-label="Mapa da sessão: oito estações do open ao relatório, em três trilhos, code, uia e vision"></svg>
+        <div class="map-foot">
+          <p class="readout" id="readout" aria-live="polite">Pronto. A sessão abre no monitor 0 e segue pela árvore de acessibilidade.</p>
+          <div class="map-controls">
+            <button class="btn btn-stop" type="button" id="stop" disabled aria-keyshortcuts="Escape">Parar <kbd>Esc</kbd></button>
+            <dl class="meters">
+              <div><dt>Chamadas</dt><dd><span id="m-calls">0</span>/100</dd></div>
+              <div><dt>Tempo</dt><dd><span id="m-time">0:00</span>/5:00</dd></div>
+              <div><dt>Passo</dt><dd><span id="m-step">0</span>/8</dd></div>
+            </dl>
+          </div>
+          <ol class="log" id="log" aria-label="Últimas linhas do desktop.jsonl"><li class="is-empty">desktop.jsonl vazio. Cada ação da sessão aparece aqui.</li></ol>
+        </div>
+      </figure>
+    </section>
+
+    <!-- Problem: a plain comparison --------------------------------------- -->
+    <section class="section" id="problema" aria-labelledby="problema-title">
+      <h2 id="problema-title">Automatizar um programa sem API costuma falhar de dois jeitos.</h2>
+      <div class="table-wrap">
+        <table class="compare">
+          <caption class="sr-only">Comparação entre macro por coordenada, agente só de visão e EchoFlow</caption>
+          <thead>
+            <tr>
+              <th scope="col"><span class="sr-only">Abordagem</span></th>
+              <th scope="col">Como encontra o alvo</th>
+              <th scope="col">Quando a janela muda</th>
+              <th scope="col">Custo por passo</th>
+              <th scope="col">Como prova o resultado</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row">Macro por coordenada</th>
+              <td>Um ponto fixo na tela</td>
+              <td>Clica no lugar errado e ninguém percebe</td>
+              <td>Nenhum</td>
+              <td>Não prova</td>
+            </tr>
+            <tr>
+              <th scope="row">Agente só de visão</th>
+              <td>A tela inteira, a cada clique</td>
+              <td>Se adapta</td>
+              <td>Tokens de imagem em todo passo</td>
+              <td>A palavra do modelo</td>
+            </tr>
+            <tr class="is-ours">
+              <th scope="row">EchoFlow</th>
+              <td>Arquivo ou HTTP, depois a árvore de acessibilidade, e visão só se houver dúvida</td>
+              <td>Confere um recorte de 128×128 px e a âncora UIA, e corrige um passo sozinho</td>
+              <td>Zero tokens de visão quando o alvo é claro</td>
+              <td><code>desktop.jsonl</code>, <code>report.json</code> e SHA-256 conferido fora do modelo</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Router ------------------------------------------------------------ -->
+    <section class="section split" id="roteador" aria-labelledby="roteador-title">
+      <div class="split-copy">
+        <h2 id="roteador-title">O roteador escolhe a linha mais barata que é segura.</h2>
+        <p>Se o passo se resolve por arquivo ou HTTP, a tela nem é tocada. Se a árvore de acessibilidade aponta um alvo claro, o clique vai por ela. A visão só entra com confiança abaixo de 0,70 ou com dois candidatos a menos de 0,12 um do outro: primeiro um VLM local, depois o próprio agente.</p>
+        <form class="router-form" id="router-form" onsubmit="return false">
+          <label class="check">
+            <input type="checkbox" id="r-code">
+            <span>O passo é só arquivo ou HTTP</span>
+          </label>
+          <div class="field">
+            <label for="r-conf">Confiança do melhor alvo</label>
+            <output id="r-conf-out" for="r-conf">0,86</output>
+            <input type="range" id="r-conf" min="0" max="1" step="0.01" value="0.86">
+          </div>
+          <div class="field">
+            <label for="r-gap">Margem para o segundo candidato</label>
+            <output id="r-gap-out" for="r-gap">0,31</output>
+            <input type="range" id="r-gap" min="0" max="0.5" step="0.01" value="0.31">
+          </div>
+        </form>
+      </div>
+      <figure class="junction" aria-labelledby="junction-caption">
+        <svg viewBox="0 0 440 250" class="junction-svg" aria-hidden="true">
+          <path class="j-trunk" d="M44 125 H150"/>
+          <path class="j-line" data-line="code" d="M150 125 L205 70 H330"/>
+          <path class="j-line" data-line="uia" d="M150 125 H330"/>
+          <path class="j-line" data-line="vision" d="M150 125 L205 180 H330"/>
+          <circle class="j-node" cx="44" cy="125" r="7"/>
+          <circle class="j-node" cx="150" cy="125" r="9"/>
+          <g class="j-ends">
+            <g data-end="code"><circle cx="330" cy="70" r="8"/><text x="350" y="76">code</text></g>
+            <g data-end="uia"><circle cx="330" cy="125" r="8"/><text x="350" y="131">uia</text></g>
+            <g data-end="vision"><circle cx="330" cy="180" r="8"/><text x="350" y="186">vision</text></g>
+          </g>
+          <text class="j-sub" x="44" y="160" text-anchor="middle">passo</text>
+          <text class="j-sub" x="150" y="160" text-anchor="middle">route.mjs</text>
+        </svg>
+        <figcaption id="junction-caption" class="verdict" aria-live="polite"></figcaption>
+      </figure>
+    </section>
+
+    <!-- Proof ------------------------------------------------------------- -->
+    <section class="section" id="provas" aria-labelledby="provas-title">
+      <h2 id="provas-title">65 de 69 execuções reais passaram. As 4 falhas continuam no repositório.</h2>
+      <p class="section-lede">Cada marca é uma execução versionada em <code>docs/evidence/</code>, com trilha <code>desktop.jsonl</code> e <code>report.json</code>. O resultado é conferido fora do modelo. Passe o cursor ou o foco numa marca para ver a execução.</p>
+
+      <div class="timetable" id="timetable">
+        <div class="tt-legend" aria-hidden="true">
+          <span><i class="dot ok"></i>Passou</span>
+          <span><i class="dot fail"></i>Falhou, preservada</span>
+        </div>
+        <div class="tt-rows" id="tt-rows"></div>
+        <p class="tt-readout" id="tt-readout" aria-live="polite">Nenhuma execução selecionada.</p>
+      </div>
+
+      <div class="proof-grid">
+        <figure class="bench" aria-labelledby="bench-title">
+          <h3 id="bench-title">Worker nativo em Rust contra PowerShell</h3>
+          <p class="fig-note">Mediana de 5 medições em ms, Windows 11. Escala logarítmica.</p>
+          <div class="bench-legend" aria-hidden="true"><span><i class="sw rs"></i>Rust</span><span><i class="sw ps"></i>PowerShell</span></div>
+          <table class="bench-table" id="bench-table">
+            <caption class="sr-only">Tempo mediano por operação, Rust e PowerShell, em milissegundos</caption>
+            <thead><tr><th scope="col">Operação</th><th scope="col"><span class="sr-only">Barras</span></th><th scope="col">Rust</th><th scope="col">PS</th><th scope="col">Ganho</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </figure>
+
+        <div class="scen">
+          <h3>Cenários de ponta a ponta</h3>
+          <table class="scen-table">
+            <caption class="sr-only">Resultados por cenário</caption>
+            <tbody>
+              <tr><th scope="row">Formulário, download e SHA-256, Windows 11 com Claude Code</th><td>10/10</td></tr>
+              <tr><th scope="row">O mesmo fluxo no Ubuntu Wayland com Codex</th><td>10/10</td></tr>
+              <tr><th scope="row">Duas telas no Ubuntu, Codex autônomo</th><td>9/10</td></tr>
+              <tr><th scope="row">Ubuntu Wayland com Antigravity</th><td>9/10</td></tr>
+              <tr><th scope="row">CSV para LibreOffice Calc, 48 ações</th><td>5/5</td></tr>
+              <tr><th scope="row">Power BI, níveis L1 a L6, 13/13 checagens PBIR</th><td>6/6</td></tr>
+              <tr><th scope="row">Replay de tarefa gravada, sem clique na tela errada</th><td>10/10</td></tr>
+              <tr><th scope="row">Grounding com VLM local, 0,73 s por item</th><td>50/50</td></tr>
+              <tr><th scope="row">Testes unitários e de protocolo, mais 12 E2E</th><td>130</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Control: the session line ------------------------------------------ -->
+    <section class="section split" id="controle" aria-labelledby="controle-title">
+      <div class="split-copy">
+        <h2 id="controle-title">Toda sessão percorre a mesma linha, do opt-in ao relatório.</h2>
+        <p>O controle físico vem desligado. Nenhuma etapa pode ser pulada, e o <code>stop</code> vale de qualquer ponto da linha.</p>
+      </div>
+      <ol class="line" aria-label="Etapas de uma sessão">
+        <li><h3>Você liga</h3><p>Sem <code>ECHOFLOW_DESKTOP=1</code>, só existe a ferramenta de diagnóstico, somente leitura.</p></li>
+        <li><h3>O sistema pergunta</h3><p>No Ubuntu Wayland, o <code>xdg-desktop-portal</code> pede consentimento antes de liberar tela, mouse e teclado.</p></li>
+        <li><h3>A borda acende</h3><p>O DeskLens marca as bordas do monitor enquanto o agente está no controle.</p></li>
+        <li><h3>Limites rígidos</h3><p>5 minutos por sessão, 100 chamadas e 55 s por ação. Passou disso, a sessão encerra.</p></li>
+        <li class="is-stop"><h3>Parada imediata</h3><p><code>stop</code> solta teclas e botões e encerra o worker em cerca de 15 ms. Ações depois disso são rejeitadas.</p></li>
+        <li><h3>Tudo fica registrado</h3><p>Cada clique e tecla vai para <code>desktop.jsonl</code>, com capturas de antes e depois. O <code>report.json</code> confere o resultado por fora.</p></li>
+      </ol>
+    </section>
+
+    <!-- Install ------------------------------------------------------------ -->
+    <section class="section" id="instalar" aria-labelledby="instalar-title">
+      <h2 id="instalar-title">Instale em três passos.</h2>
+      <p class="section-lede">Precisa de Node.js 20 ou mais novo e Git.</p>
+      <div class="install">
+        <div class="install-main">
+          <div class="tabs" role="tablist" aria-label="Sistema operacional">
+            <button role="tab" id="tab-win" aria-controls="panel-win" aria-selected="true">Windows 10 e 11</button>
+            <button role="tab" id="tab-linux" aria-controls="panel-linux" aria-selected="false" tabindex="-1">Ubuntu Wayland</button>
+          </div>
+          <div role="tabpanel" id="panel-win" aria-labelledby="tab-win" tabindex="0">
+            <ol class="steps">
+              <li>
+                <h3>Clone e valide no PowerShell</h3>
+                <div class="code"><pre><code>git clone https://github.com/giuliagranado/EchoFlow.git
+cd EchoFlow
+npm.cmd ci
+npm.cmd test
+npm.cmd run diagnose</code></pre><button class="copy" type="button" aria-label="Copiar comandos">Copiar</button></div>
+              </li>
+              <li>
+                <h3>Ative o worker nativo, se quiser</h3>
+                <p>Baixe <code>echoflow-win-worker-windows-x64.exe</code> da <a href="https://github.com/giuliagranado/EchoFlow/releases/tag/v0.3.0" rel="noopener">release v0.3.0</a> e salve como <code>dist/echoflow-win-worker.exe</code>. Sem ele, o fallback em PowerShell funciona sozinho.</p>
+              </li>
+              <li>
+                <h3>Gere a configuração do agente</h3>
+                <div class="code"><pre><code>npm.cmd run build
+npm.cmd run harness:config</code></pre><button class="copy" type="button" aria-label="Copiar comandos">Copiar</button></div>
+              </li>
+            </ol>
+          </div>
+          <div role="tabpanel" id="panel-linux" aria-labelledby="tab-linux" tabindex="0" hidden>
+            <ol class="steps">
+              <li>
+                <h3>Clone e valide no terminal</h3>
+                <div class="code"><pre><code>git clone https://github.com/giuliagranado/EchoFlow.git
+cd EchoFlow
+npm ci
+npm test
+npm run diagnose</code></pre><button class="copy" type="button" aria-label="Copiar comandos">Copiar</button></div>
+              </li>
+              <li>
+                <h3>Rode a demonstração guiada</h3>
+                <p>O portal do Ubuntu pede consentimento na tela antes de liberar mouse e teclado.</p>
+                <div class="code"><pre><code>ECHOFLOW_DESKTOP=1 npm run acceptance:desktop:autonomous</code></pre><button class="copy" type="button" aria-label="Copiar comando">Copiar</button></div>
+              </li>
+              <li>
+                <h3>Gere a configuração do agente</h3>
+                <div class="code"><pre><code>npm run build &amp;&amp; npm run harness:config</code></pre><button class="copy" type="button" aria-label="Copiar comando">Copiar</button></div>
+              </li>
+            </ol>
+          </div>
+        </div>
+
+        <aside class="install-side" aria-labelledby="config-title">
+          <h3 id="config-title">Conecte ao seu agente</h3>
+          <p>Aponte Antigravity, Claude Code ou Codex para o servidor local, via <code>stdio</code>. No Windows, use um caminho como <code>C:/projetos/EchoFlow/dist/index.js</code>.</p>
+          <div class="code"><pre><code>{
+  "command": "node",
+  "args": ["/caminho/absoluto/EchoFlow/dist/index.js"],
+  "env": { "ECHOFLOW_DESKTOP": "1" }
+}</code></pre><button class="copy" type="button" aria-label="Copiar configuração">Copiar</button></div>
+          <h3>Perfis de execução</h3>
+          <dl class="profiles">
+            <div><dt>eco</dt><dd>Prioriza UI Automation e só devolve imagem quando pedida.</dd></div>
+            <div><dt>balanced</dt><dd>JPEG 1280, melhor acerto por token na varredura de grounding.</dd></div>
+            <div><dt>max</dt><dd>PNG nativo, para apps visuais densos.</dd></div>
+          </dl>
+        </aside>
+      </div>
+    </section>
+
+    <!-- FAQ ---------------------------------------------------------------- -->
+    <section class="section faq" aria-labelledby="faq-title">
+      <h2 id="faq-title">Perguntas frequentes</h2>
+      <div class="faq-list">
+        <details>
+          <summary>Ele pode controlar meu computador sem eu autorizar?</summary>
+          <p>Não. O controle físico só existe com <code>ECHOFLOW_DESKTOP=1</code>. No Ubuntu, o sistema ainda pede consentimento. Durante a sessão o DeskLens fica aceso, os limites valem e <code>stop</code> encerra tudo na hora.</p>
+        </details>
+        <details>
+          <summary>Preciso instalar Rust no Windows?</summary>
+          <p>Não. Baixe o executável pronto da release v0.3.0 ou use o fallback em PowerShell, que funciona sem nada extra. Rust só é necessário para compilar o worker você mesmo.</p>
+        </details>
+        <details>
+          <summary>Funciona com modelos locais, offline?</summary>
+          <p>O grounding visual pode rodar local, com Ollama e LFM3-VL-2B (50/50 em 0,73 s por item), e o <code>npm run fast:run</code> aceita VLM local. Já o agente conectado usa o modelo configurado nele, que pode mandar capturas ao provedor.</p>
+        </details>
+        <details>
+          <summary>É gratuito?</summary>
+          <p>Sim. O código é aberto sob licença MIT.</p>
+        </details>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <div class="foot-inner">
+      <a class="brand" href="#topo" aria-label="EchoFlow, voltar ao início">
+        <img src="./assets/logo.svg" alt="" width="24" height="24">
+        <span>EchoFlow</span>
+      </a>
+      <p>Grupo 6, Agentes Inteligentes e Sistemas Especialistas. Adriane da Costa, Arthur Galvão, Giulia Granado e Gustavo Geminiano.</p>
+      <p><a href="https://github.com/giuliagranado/EchoFlow" rel="noopener">Repositório</a> <a href="https://github.com/giuliagranado/EchoFlow/releases/tag/v0.3.0" rel="noopener">Release v0.3.0</a> <span>Licença MIT</span></p>
+    </div>
+  </footer>
+
+  <script src="./runs.js"></script>
+  <script src="./main.js"></script>
+</body>
+</html>
