@@ -1,23 +1,14 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-labelledby="t">
   <title id="t">EchoFlow</title>
   <defs>
-    <linearGradient id="ef-lens" x1="4" y1="4" x2="60" y2="60" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#3df5e8"/>
-      <stop offset=".5" stop-color="#8c97ff"/>
-      <stop offset="1" stop-color="#f472d0"/>
-    </linearGradient>
-    <radialGradient id="ef-glow" cx="30" cy="26" r="34" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#2a2366"/>
-      <stop offset="1" stop-color="#0d0c26"/>
-    </radialGradient>
     <path id="ef-cur" d="M0 0 V21 L5.4 15.7 L9.2 23.8 L13 22 L9.2 14.1 L16.5 13.7 Z"/>
   </defs>
-  <!-- Screen frame: its border is the DeskLens light -->
-  <rect x="3.5" y="3.5" width="57" height="57" rx="16" fill="url(#ef-glow)" stroke="url(#ef-lens)" stroke-width="3"/>
+  <!-- Screen frame: the DeskLens edge -->
+  <rect x="3.5" y="3.5" width="57" height="57" rx="14" fill="#0b0d11" stroke="#3d7bff" stroke-width="3"/>
   <!-- The cursor and its echoes: the same action, repeated -->
-  <g stroke="#0d0c26" stroke-width="2.2" stroke-linejoin="round">
-    <use href="#ef-cur" class="echo e2" transform="translate(12 16)" fill="#3df5e8" opacity=".45"/>
-    <use href="#ef-cur" class="echo e1" transform="translate(23 20)" fill="#8c97ff" opacity=".8"/>
-    <use href="#ef-cur" class="echo e0" transform="translate(34 24)" fill="#f5f3ff"/>
+  <g stroke="#0b0d11" stroke-width="2.2" stroke-linejoin="round">
+    <use href="#ef-cur" transform="translate(12 16)" fill="#3d7bff" opacity=".38"/>
+    <use href="#ef-cur" transform="translate(23 20)" fill="#3d7bff" opacity=".72"/>
+    <use href="#ef-cur" transform="translate(34 24)" fill="#e9ebef"/>
   </g>
 </svg>

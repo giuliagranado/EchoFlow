@@ -279,7 +279,7 @@ input[type="range"]:disabled { opacity: 0.35; cursor: not-allowed; }
 
 /* Footer ----------------------------------------------------------------------- */
 .foot { margin-top: clamp(96px, 12vw, 144px); border-top: 1px solid var(--line); }
-.foot-inner { max-width: var(--maxw); margin: 0 auto; padding: 32px var(--gutter) 48px; display: grid; grid-template-columns: auto 1fr auto; gap: 24px; align-items: center; font-size: 14px; color: var(--text-3); }
+.foot-inner { max-width: var(--maxw); margin: 0 auto; padding: 32px var(--gutter) 48px; display: grid; grid-template-columns: auto auto; justify-content: space-between; gap: 24px; align-items: center; font-size: 14px; color: var(--text-3); }
 .foot-inner p:last-child { display: flex; gap: 18px; flex-wrap: wrap; }
 
 /* Responsive --------------------------------------------------------------------- */
