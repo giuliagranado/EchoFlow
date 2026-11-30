@@ -1,0 +1,49 @@
+/* EchoFlow site: optional light theme (white + green) and the theme toggle.
+   Loaded after styles.css and motion.css. Dark + blue stays the default; light applies only
+   when the visitor picks it (theme.js sets data-theme="light" on <html>). In light, the
+   `--blue*` tokens hold green so every existing rule keeps working unchanged. */
+:root[data-theme="light"] {
+  --bg: #f3f6f4;
+  --bg-2: #ffffff;
+  --bg-3: #e9eeeb;
+  --line: #d9e0dc;
+  --line-2: #7c8982;        /* idle tracks, control borders (>= 3:1 on --bg) */
+  --text: #13201a;
+  --text-2: #3f4e47;
+  --text-3: #5b6a63;
+  --blue: #0b7a4f;          /* travelled route, strokes, marks */
+  --blue-strong: #0b6b46;   /* filled controls (white text passes AA) */
+  --blue-ink: #0a6340;      /* links and accent text on light */
+  --blue-wash: rgba(11, 122, 79, 0.09);
+  --red: #c3262d;
+  --idle: #75827b;          /* neutral comparison series (>= 3:1 on --bg) */
+  color-scheme: light;
+}
+
+/* Hard-coded colors in styles.css and motion.css that need a light value. */
+:root[data-theme="light"] button,
+:root[data-theme="light"] a,
+:root[data-theme="light"] input,
+:root[data-theme="light"] summary,
+:root[data-theme="light"] label { -webkit-tap-highlight-color: rgba(11, 122, 79, 0.18); }
+:root[data-theme="light"] .lens.is-halt span { background: #c3262d; }
+
+/* Theme toggle: sits in .bar-inner right after the GitHub link. It shows the theme it
+   switches to (sun in dark, moon in light). */
+.theme-toggle { appearance: none; display: inline-grid; place-items: center; flex: none; width: 40px; height: 40px; margin-left: -16px; margin-right: -8px; padding: 0; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--text-2); cursor: pointer; transition: transform 160ms var(--ease-out), background-color 160ms ease, color 160ms ease; }
+.theme-toggle:active { transform: scale(0.97); }
+.theme-icon { display: block; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.theme-icon-moon { display: none; }
+:root[data-theme="light"] .theme-icon-sun { display: none; }
+:root[data-theme="light"] .theme-icon-moon { display: block; }
+@media (hover: hover) and (pointer: fine) {
+  .theme-toggle:hover { color: var(--text); background: var(--bg-3); }
+}
+@media (max-width: 380px) {
+  .bar-inner { gap: 20px; }
+  .theme-toggle { margin-left: -8px; }
+}
+
+/* Switching opens the new theme in a circle from the button (never on load, see theme.js). */
+::view-transition-old(root),
+::view-transition-new(root) { animation: none; mix-blend-mode: normal; }

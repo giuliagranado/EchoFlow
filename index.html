@@ -7,12 +7,15 @@
   <meta name="description" content="Agentes de IA que operam os programas do seu computador no Windows e no Ubuntu, com limites, parada imediata e registro de cada ação. Servidor MCP local e de código aberto.">
   <meta name="theme-color" content="#0b0d11">
   <meta name="color-scheme" content="dark">
+  <script src="./theme.js"></script>
   <link rel="icon" type="image/svg+xml" href="./assets/logo.svg">
   <link rel="apple-touch-icon" href="./assets/logo-180.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" href="./motion.css">
+  <link rel="stylesheet" href="./theme.css">
 </head>
 <body>
   <a class="skip" href="#conteudo">Pular para o conteúdo</a>
@@ -21,7 +24,7 @@
   <header class="bar" id="bar">
     <div class="bar-inner">
       <a class="brand" href="#topo" aria-label="EchoFlow, início">
-        <svg class="mark" viewBox="0 0 64 64" width="28" height="28" aria-hidden="true"><g transform="translate(0 6)"><path class="mark-route" d="M28 28 L45 45 H58"/><path class="mark-head" d="M5 5 L17 43 L25 25 L43 17 Z"/></g></svg>
+        <svg class="mark" viewBox="0 0 64 64" width="28" height="28" aria-hidden="true"><g transform="translate(0 6)"><path class="mark-route" pathLength="1" d="M28 28 L45 45 H58"/><path class="mark-head" d="M5 5 L17 43 L25 25 L43 17 Z"/></g></svg>
         <span>EchoFlow</span>
       </a>
       <nav aria-label="Seções">
@@ -37,6 +40,7 @@
         GitHub
         <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M5 3h8v8M13 3 3 13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
       </a>
+      <button type="button" class="theme-toggle" data-theme-toggle aria-label="Usar tema claro"><svg class="theme-icon theme-icon-sun" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M5.3 18.7l1.8-1.8M16.9 7.1l1.8-1.8"/></svg><svg class="theme-icon theme-icon-moon" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/></svg></button>
     </div>
   </header>
 
@@ -44,11 +48,13 @@
     <!-- Hero: one real audited run, replayed from its own log ------------- -->
     <section class="hero" id="topo" aria-labelledby="hero-title">
       <div class="hero-top">
-        <h1 id="hero-title">A IA faz o trabalho nos programas que você já usa.</h1>
+        <h1 id="hero-title"><span class="w"><span>A</span></span> <span class="w"><span>IA</span></span> <span class="w"><span>faz</span></span> <span class="w"><span>o</span></span> <span class="w"><span>trabalho</span></span> <span class="w"><span>nos</span></span> <span class="w"><span>programas</span></span> <span class="w"><span>que</span></span> <span class="w"><span>você</span></span> <span class="w"><span>já</span></span> <span class="w"><span>usa.</span></span></h1>
         <div class="hero-side">
           <p class="lede">Você descreve a tarefa. Pelo EchoFlow, o agente abre programas, clica, digita e salva no seu computador, mesmo sem API. Você acompanha, pode parar quando quiser e fica com o registro.</p>
           <div class="actions">
-            <a class="btn btn-primary" href="#controle">Testar a simulação</a>
+            <a class="btn btn-primary" href="#controle">Testar a simulação
+              <svg class="btn-go" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 2.5v11M3.5 9 8 13.5 12.5 9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </a>
             <a class="btn btn-quiet" href="#instalar">Instalar</a>
           </div>
         </div>
@@ -71,6 +77,7 @@
               <img src="./assets/run/39-totals.webp" width="768" height="480" alt="LibreOffice Calc com a aba Resumo e os cinco totais por região" class="is-on" id="stage-fallback">
               <span class="stage-click" id="stage-click" aria-hidden="true"></span>
               <svg class="stage-cursor" id="stage-cursor" viewBox="0 0 64 64" width="34" height="34" aria-hidden="true"><path d="M5 5 L17 43 L25 25 L43 17 Z"/></svg>
+              <span class="stage-flash" id="stage-flash" aria-hidden="true"><svg viewBox="0 0 16 16" width="26" height="26"><path class="i-play" d="M4 2.8v10.4L13 8z" fill="currentColor"/><path class="i-pause" d="M4 3h3v10H4zM9 3h3v10H9z" fill="currentColor"/></svg></span>
               <div class="stage-report" id="stage-report" hidden></div>
             </div>
             <p class="stage-log" id="stage-log" translate="no">desktop.jsonl</p>
@@ -176,7 +183,8 @@
     </section>
 
     <!-- Router ------------------------------------------------------------ -->
-    <section class="section split" id="roteador" aria-labelledby="roteador-title">
+    <section class="section" id="roteador" aria-labelledby="roteador-title">
+      <div class="split pin" id="router-pin">
       <div class="split-copy">
         <h2 id="roteador-title">Cada passo usa o caminho mais barato que é seguro.</h2>
         <p>Se o passo se resolve por arquivo ou HTTP, a tela nem é tocada. Se a árvore de acessibilidade aponta um alvo claro, o clique vai por ela. A visão só entra com confiança abaixo de 0,70 ou com dois candidatos a menos de 0,12 um do outro: primeiro um VLM local, depois o próprio agente.</p>
@@ -189,20 +197,28 @@
             <label for="r-conf">Confiança do melhor alvo</label>
             <output id="r-conf-out" for="r-conf">0,86</output>
             <input type="range" id="r-conf" min="0" max="1" step="0.01" value="0.86">
+            <span class="limit" style="--at: 0.7" aria-hidden="true">0,70</span>
           </div>
           <div class="field">
             <label for="r-gap">Margem para o segundo candidato</label>
             <output id="r-gap-out" for="r-gap">0,31</output>
             <input type="range" id="r-gap" min="0" max="0.5" step="0.01" value="0.31">
+            <span class="limit" style="--at: 0.24" aria-hidden="true">0,12</span>
           </div>
         </form>
       </div>
       <figure class="junction" aria-labelledby="junction-caption">
+        <div class="cases" id="cases" role="group" aria-label="Exemplos de passo">
+          <button type="button" data-case="code" aria-pressed="false">Ler um arquivo<i aria-hidden="true"></i></button>
+          <button type="button" data-case="uia" aria-pressed="true">Clicar num botão claro<i aria-hidden="true"></i></button>
+          <button type="button" data-case="vision" aria-pressed="false">Escolher entre links parecidos<i aria-hidden="true"></i></button>
+        </div>
         <svg viewBox="0 0 440 250" class="junction-svg" aria-hidden="true">
           <path class="j-trunk" d="M44 125 H150"/>
           <path class="j-line" data-line="code" d="M150 125 L205 70 H330"/>
           <path class="j-line" data-line="uia" d="M150 125 H330"/>
           <path class="j-line" data-line="vision" d="M150 125 L205 180 H330"/>
+          <path class="j-live" id="j-live" d="M150 125 H330"/>
           <circle class="j-node" cx="44" cy="125" r="7"/>
           <circle class="j-node" cx="150" cy="125" r="9"/>
           <g class="j-ends">
@@ -210,11 +226,14 @@
             <g data-end="uia"><circle cx="330" cy="125" r="8"/><text x="350" y="131">uia</text></g>
             <g data-end="vision"><circle cx="330" cy="180" r="8"/><text x="350" y="186">vision</text></g>
           </g>
+          <circle class="j-ring" id="j-ring" r="20"/>
+          <circle class="j-train" id="j-train" r="7"/>
           <text class="j-sub" x="44" y="160" text-anchor="middle">passo</text>
-          <text class="j-sub" x="150" y="160" text-anchor="middle">route.mjs</text>
+          <text class="j-sub" x="160" y="160" text-anchor="end">route.mjs</text>
         </svg>
         <figcaption id="junction-caption" class="verdict" aria-live="polite"></figcaption>
       </figure>
+      </div>
     </section>
 
     <!-- Control: try it and stop it ---------------------------------------- -->
@@ -306,7 +325,7 @@ npm.cmd run diagnose</code></pre><button class="copy" type="button" aria-label="
               </li>
               <li>
                 <h3>Ative o worker nativo, se quiser</h3>
-                <p>Baixe <code>echoflow-win-worker-windows-x64.exe</code> da <a href="https://github.com/giuliagranado/EchoFlow/releases/tag/v0.3.2" rel="noopener">release v0.3.2</a> e salve como <code>dist/echoflow-win-worker.exe</code>. Sem ele, o fallback em PowerShell funciona sozinho.</p>
+                <p>Baixe <code>echoflow-win-worker-windows-x64.exe</code> da <a href="https://github.com/giuliagranado/EchoFlow/releases/tag/v0.3.3" rel="noopener">release v0.3.3</a> e salve como <code>dist/echoflow-win-worker.exe</code>. Sem ele, o fallback em PowerShell funciona sozinho.</p>
               </li>
               <li>
                 <h3>Gere a configuração do agente</h3>
@@ -361,19 +380,19 @@ npm run diagnose</code></pre><button class="copy" type="button" aria-label="Copi
       <h2 id="faq-title">Perguntas frequentes</h2>
       <div class="faq-list">
         <details>
-          <summary>Ele pode controlar meu computador sem eu autorizar?</summary>
+          <summary><span>Ele pode controlar meu computador sem eu autorizar?</span></summary>
           <p>Não. O controle físico só existe com <code>ECHOFLOW_DESKTOP=1</code>. No Ubuntu, o sistema ainda pede consentimento. Durante a sessão o DeskLens fica aceso, os limites valem e <code>stop</code> encerra tudo na hora.</p>
         </details>
         <details>
-          <summary>Preciso instalar Rust no Windows?</summary>
-          <p>Não. Baixe o executável pronto da release v0.3.2 ou use o fallback em PowerShell, que funciona sem nada extra. Rust só é necessário para compilar o worker você mesmo.</p>
+          <summary><span>Preciso instalar Rust no Windows?</span></summary>
+          <p>Não. Baixe o executável pronto da release v0.3.3 ou use o fallback em PowerShell, que funciona sem nada extra. Rust só é necessário para compilar o worker você mesmo.</p>
         </details>
         <details>
-          <summary>Funciona com modelos locais, offline?</summary>
+          <summary><span>Funciona com modelos locais, offline?</span></summary>
           <p>O grounding visual pode rodar local, com Ollama e LFM3-VL-2B (50/50 em 0,73 s por item), e o <code>npm run fast:run</code> aceita VLM local. Já o agente conectado usa o modelo configurado nele, que pode mandar capturas ao provedor.</p>
         </details>
         <details>
-          <summary>É gratuito?</summary>
+          <summary><span>É gratuito?</span></summary>
           <p>Sim. O código é aberto sob licença MIT.</p>
         </details>
       </div>
@@ -383,15 +402,16 @@ npm run diagnose</code></pre><button class="copy" type="button" aria-label="Copi
   <footer class="foot">
     <div class="foot-inner">
       <a class="brand" href="#topo" aria-label="EchoFlow, voltar ao início">
-        <svg class="mark" viewBox="0 0 64 64" width="24" height="24" aria-hidden="true"><g transform="translate(0 6)"><path class="mark-route" d="M28 28 L45 45 H58"/><path class="mark-head" d="M5 5 L17 43 L25 25 L43 17 Z"/></g></svg>
+        <svg class="mark" viewBox="0 0 64 64" width="24" height="24" aria-hidden="true"><g transform="translate(0 6)"><path class="mark-route" pathLength="1" d="M28 28 L45 45 H58"/><path class="mark-head" d="M5 5 L17 43 L25 25 L43 17 Z"/></g></svg>
         <span>EchoFlow</span>
       </a>
-      <p><a href="https://github.com/giuliagranado/EchoFlow" rel="noopener">Repositório</a> <a href="https://github.com/giuliagranado/EchoFlow/releases/tag/v0.3.2" rel="noopener">Release v0.3.2</a> <span>Licença MIT</span></p>
+      <p><a href="https://github.com/giuliagranado/EchoFlow" rel="noopener">Repositório</a> <a href="https://github.com/giuliagranado/EchoFlow/releases/tag/v0.3.3" rel="noopener">Release v0.3.3</a> <span>Licença MIT</span></p>
     </div>
   </footer>
 
   <script src="./runs.js"></script>
   <script src="./run-multiapp.js"></script>
   <script src="./main.js"></script>
+  <script src="./motion.js"></script>
 </body>
 </html>
