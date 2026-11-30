@@ -87,7 +87,7 @@
         <div class="replay-foot">
           <div class="ticks" id="ticks" aria-hidden="true"></div>
           <dl class="meters">
-            <div><dt>Ação</dt><dd><span id="rp-action">48</span>/48</dd></div>
+            <div><dt>Registro</dt><dd><span id="rp-action">48</span>/48</dd></div>
             <div><dt>Tempo real</dt><dd><span id="rp-time">1:54</span></dd></div>
           </dl>
         </div>
@@ -272,7 +272,7 @@
           <li><h3>A borda acende</h3><p>O DeskLens marca o monitor enquanto o agente está no controle.</p></li>
           <li><h3>A sessão tem limite</h3><p>Por padrão, são até 5 minutos, 100 chamadas e 55 s por ação.</p></li>
           <li class="is-stop"><h3>Você pode parar</h3><p><code>stop</code> solta teclas e botões e bloqueia as próximas ações. No worker em Rust, soltar tudo leva cerca de 15 ms.</p></li>
-          <li><h3>Tudo fica registrado</h3><p>As ações vão para o <code>desktop.jsonl</code>. Nos testes, o <code>report.json</code> guarda o resultado conferido fora do modelo.</p></li>
+          <li><h3>As ações ficam registradas</h3><p>Elas vão para o <code>desktop.jsonl</code>, na pasta definida em <code>ECHOFLOW_AUDIT_DIR</code>. O app define essa pasta sozinho. Nos testes, o <code>report.json</code> guarda o resultado conferido fora do modelo.</p></li>
         </ol>
       </div>
     </section>
@@ -330,7 +330,7 @@ npm.cmd run diagnose</code></pre><button class="copy" type="button" aria-label="
               <li>
                 <h3>Gere a configuração do agente</h3>
                 <div class="code"><pre><code>npm.cmd run build
-npm.cmd run harness:config</code></pre><button class="copy" type="button" aria-label="Copiar comandos">Copiar</button></div>
+npm.cmd run harness:config -- --desktop</code></pre><button class="copy" type="button" aria-label="Copiar comandos">Copiar</button></div>
               </li>
             </ol>
           </div>
@@ -351,7 +351,7 @@ npm run diagnose</code></pre><button class="copy" type="button" aria-label="Copi
               </li>
               <li>
                 <h3>Gere a configuração do agente</h3>
-                <div class="code"><pre><code>npm run build &amp;&amp; npm run harness:config</code></pre><button class="copy" type="button" aria-label="Copiar comando">Copiar</button></div>
+                <div class="code"><pre><code>npm run build &amp;&amp; npm run harness:config -- --desktop</code></pre><button class="copy" type="button" aria-label="Copiar comando">Copiar</button></div>
               </li>
             </ol>
           </div>
@@ -363,7 +363,10 @@ npm run diagnose</code></pre><button class="copy" type="button" aria-label="Copi
           <div class="code"><pre><code>{
   "command": "node",
   "args": ["/caminho/absoluto/EchoFlow/dist/index.js"],
-  "env": { "ECHOFLOW_DESKTOP": "1" }
+  "env": {
+    "ECHOFLOW_DESKTOP": "1",
+    "ECHOFLOW_AUDIT_DIR": "/caminho/absoluto/EchoFlow/artifacts/audit"
+  }
 }</code></pre><button class="copy" type="button" aria-label="Copiar configuração">Copiar</button></div>
           <h3>Perfis de execução</h3>
           <dl class="profiles">
@@ -389,7 +392,7 @@ npm run diagnose</code></pre><button class="copy" type="button" aria-label="Copi
         </details>
         <details>
           <summary><span>Funciona com modelos locais, offline?</span></summary>
-          <p>O grounding visual pode rodar local, com Ollama e LFM3-VL-2B (50/50 em 0,73 s por item), e o <code>npm run fast:run</code> aceita VLM local. Já o agente conectado usa o modelo configurado nele, que pode mandar capturas ao provedor.</p>
+          <p>O grounding visual pode rodar local, com Ollama e LFM3-VL-2B (50/50 no conjunto sintético fácil e 8/40 em uma tela real do Power BI), e o <code>npm run fast:run</code> aceita VLM local. Já o agente conectado usa o modelo configurado nele, que pode mandar capturas ao provedor.</p>
         </details>
         <details>
           <summary><span>É gratuito?</span></summary>
