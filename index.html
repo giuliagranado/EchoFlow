@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>EchoFlow</title>
-  <meta name="description" content="Servidor MCP local que deixa Antigravity, Claude Code e Codex operarem o desktop Windows e Ubuntu Wayland com roteamento barato, consentimento, parada imediata e auditoria.">
+  <meta name="description" content="Agentes de IA que operam os programas do seu computador no Windows e no Ubuntu, com limites, parada imediata e registro de cada ação. Servidor MCP local e de código aberto.">
   <meta name="theme-color" content="#0b0d11">
   <meta name="color-scheme" content="dark">
   <link rel="icon" type="image/svg+xml" href="./assets/logo.svg">
@@ -21,14 +21,15 @@
   <header class="bar" id="bar">
     <div class="bar-inner">
       <a class="brand" href="#topo" aria-label="EchoFlow, início">
-        <img src="./assets/logo.svg" alt="" width="28" height="28">
+        <svg class="mark" viewBox="0 0 64 64" width="28" height="28" aria-hidden="true"><g transform="translate(0 6)"><path class="mark-route" d="M28 28 L45 45 H58"/><path class="mark-head" d="M5 5 L17 43 L25 25 L43 17 Z"/></g></svg>
         <span>EchoFlow</span>
       </a>
       <nav aria-label="Seções">
         <ul class="nav">
-          <li><a href="#roteador">Roteador</a></li>
-          <li><a href="#provas">Provas</a></li>
+          <li><a href="#capacidades">O que faz</a></li>
+          <li><a href="#roteador">Como decide</a></li>
           <li><a href="#controle">Controle</a></li>
+          <li><a href="#provas">Provas</a></li>
           <li><a href="#instalar">Instalar</a></li>
         </ul>
       </nav>
@@ -40,45 +41,101 @@
   </header>
 
   <main id="conteudo">
-    <!-- Hero: the session as a route ------------------------------------- -->
+    <!-- Hero: one real audited run, replayed from its own log ------------- -->
     <section class="hero" id="topo" aria-labelledby="hero-title">
-      <div class="hero-copy">
-        <h1 id="hero-title">Agentes de IA operando o seu desktop, sob o seu controle.</h1>
-        <p class="lede">EchoFlow é um servidor MCP local que conecta Antigravity, Claude Code e Codex a programas sem API no Windows e no Ubuntu Wayland. Cada passo segue o caminho mais barato que é seguro, e tudo fica registrado.</p>
-        <div class="actions">
-          <button class="btn btn-primary" type="button" id="run">
-            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M5 3.5v9l7-4.5z" fill="currentColor"/></svg>
-            <span id="run-label">Executar a sessão</span>
-          </button>
-          <a class="btn btn-quiet" href="#instalar">Instalar</a>
+      <div class="hero-top">
+        <h1 id="hero-title">A IA faz o trabalho nos programas que você já usa.</h1>
+        <div class="hero-side">
+          <p class="lede">Você descreve a tarefa. Pelo EchoFlow, o agente abre programas, clica, digita e salva no seu computador, mesmo sem API. Você acompanha, pode parar quando quiser e fica com o registro.</p>
+          <div class="actions">
+            <a class="btn btn-primary" href="#controle">Testar a simulação</a>
+            <a class="btn btn-quiet" href="#instalar">Instalar</a>
+          </div>
         </div>
-        <p class="fine">Código aberto, licença MIT. Versão 0.3.1.</p>
       </div>
 
-      <figure class="map" aria-labelledby="map-caption">
-        <div class="map-head">
-          <figcaption id="map-caption">Uma sessão do cenário de aceitação, passo a passo</figcaption>
-          <span class="tag">Simulação</span>
-        </div>
-        <svg class="map-svg" id="map-svg" role="img" aria-label="Mapa da sessão: oito estações do open ao relatório, em três trilhos, code, uia e vision"></svg>
-        <div class="map-foot">
-          <p class="readout" id="readout" aria-live="polite">Pronto. A sessão abre no monitor 0 e segue pela árvore de acessibilidade.</p>
-          <div class="map-controls">
-            <button class="btn btn-stop" type="button" id="stop" disabled aria-keyshortcuts="Escape">Parar <kbd>Esc</kbd></button>
-            <dl class="meters">
-              <div><dt>Chamadas</dt><dd><span id="m-calls">0</span>/100</dd></div>
-              <div><dt>Tempo</dt><dd><span id="m-time">0:00</span>/5:00</dd></div>
-              <div><dt>Passo</dt><dd><span id="m-step">0</span>/8</dd></div>
-            </dl>
+      <figure class="replay" id="replay" aria-labelledby="replay-caption">
+        <div class="replay-ask">
+          <p><span>Pedido, resumido</span>“Baixe o <b>vendas.csv</b>, abra no Calc, some por região na aba Resumo e salve.”</p>
+          <div class="replay-actions">
+            <span class="tag">Execução real, 20/11/2026</span>
+            <button class="btn btn-quiet btn-play" type="button" id="replay-play">
+              <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path class="i-play" d="M4 2.8v10.4L13 8z" fill="currentColor"/><path class="i-pause" d="M4 3h3v10H4zM9 3h3v10H9z" fill="currentColor"/></svg>
+              <span id="replay-play-label">Assistir</span>
+            </button>
           </div>
-          <ol class="log" id="log" aria-label="Últimas linhas do desktop.jsonl"><li class="is-empty">desktop.jsonl vazio. Cada ação da sessão aparece aqui.</li></ol>
         </div>
+        <div class="replay-body">
+          <div class="stage-col">
+            <div class="stage" id="stage">
+              <img src="./assets/run/39-totals.webp" width="768" height="480" alt="LibreOffice Calc com a aba Resumo e os cinco totais por região" class="is-on" id="stage-fallback">
+              <span class="stage-click" id="stage-click" aria-hidden="true"></span>
+              <svg class="stage-cursor" id="stage-cursor" viewBox="0 0 64 64" width="34" height="34" aria-hidden="true"><path d="M5 5 L17 43 L25 25 L43 17 Z"/></svg>
+              <div class="stage-report" id="stage-report" hidden></div>
+            </div>
+            <p class="stage-log" id="stage-log" translate="no">desktop.jsonl</p>
+          </div>
+          <ol class="moments" id="moments" aria-label="Momentos da execução"></ol>
+        </div>
+        <div class="replay-foot">
+          <div class="ticks" id="ticks" aria-hidden="true"></div>
+          <dl class="meters">
+            <div><dt>Ação</dt><dd><span id="rp-action">48</span>/48</dd></div>
+            <div><dt>Tempo real</dt><dd><span id="rp-time">1:54</span></dd></div>
+          </dl>
+        </div>
+        <figcaption id="replay-caption">Windows 11, Claude Code com Sonnet 5.5, guiado pelas capturas da tela. A reprodução é acelerada e mostra 8 momentos, com recortes das capturas originais, e depois a conferência. Os cliques e os tempos vêm do log. As telas com pastas pessoais ficaram de fora. <a href="https://github.com/giuliagranado/EchoFlow/tree/main/docs/evidence/multiapp-claude-windows" rel="noopener">Ver o log e o relatório</a></figcaption>
       </figure>
+    </section>
+
+    <!-- What it has done ---------------------------------------------------- -->
+    <section class="section" id="capacidades" aria-labelledby="capacidades-title">
+      <h2 id="capacidades-title">Rotinas que ele já executou do começo ao fim.</h2>
+      <p class="section-lede">São tarefas comuns em logística, operações e dados: tirar a informação de um sistema, levar para outro e conferir o que chegou. Todos os testes usam dados sintéticos.</p>
+      <div class="table-wrap">
+        <table class="compare routines">
+          <caption class="sr-only">Rotinas executadas, como cada resultado foi conferido e quantas rodadas passaram</caption>
+          <thead>
+            <tr>
+              <th scope="col">Rotina</th>
+              <th scope="col">O que foi feito</th>
+              <th scope="col">Como foi conferido</th>
+              <th scope="col">Resultado</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row">Consolidar um relatório</th>
+              <td>Baixou o CSV, importou 200 linhas no Calc, somou por região e salvou a planilha</td>
+              <td>Cada total da planilha salva foi comparado com o CSV</td>
+              <td class="res"><b>5/5</b> totais, em 1 execução</td>
+            </tr>
+            <tr>
+              <th scope="row">Preencher e baixar um arquivo</th>
+              <td>Preencheu um formulário, confirmou e baixou um CSV</td>
+              <td>SHA-256 do arquivo, calculado fora do modelo</td>
+              <td class="res"><b>10/10</b> no Windows com Claude Code<br><b>10/10</b> no Ubuntu com Codex<br><b>9/10</b> no Ubuntu com Antigravity<br><b>9/10</b> em duas telas, no Ubuntu com Codex</td>
+            </tr>
+            <tr>
+              <th scope="row">Repetir uma tarefa gravada</th>
+              <td>Refez os 7 passos sem usar modelo. Nos testes com a tela errada, parou antes do primeiro clique</td>
+              <td>Recorte de 128×128 px antes de cada clique e observador externo</td>
+              <td class="res"><b>10/10</b> no Windows</td>
+            </tr>
+            <tr>
+              <th scope="row">Montar um painel no Power BI</th>
+              <td>Criou gráfico, filtros, medida e cartão, e depois salvou o <code>.pbix</code></td>
+              <td>Só a estrutura do arquivo. Nesta execução, os valores saíram 100 vezes maiores por causa do separador decimal</td>
+              <td class="res"><b>6/6</b> níveis de estrutura</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
     </section>
 
     <!-- Problem: a plain comparison --------------------------------------- -->
     <section class="section" id="problema" aria-labelledby="problema-title">
-      <h2 id="problema-title">Automatizar um programa sem API costuma falhar de dois jeitos.</h2>
+      <h2 id="problema-title">Automatizar pela tela costuma falhar de dois jeitos.</h2>
       <div class="table-wrap">
         <table class="compare">
           <caption class="sr-only">Comparação entre macro por coordenada, agente só de visão e EchoFlow</caption>
@@ -121,7 +178,7 @@
     <!-- Router ------------------------------------------------------------ -->
     <section class="section split" id="roteador" aria-labelledby="roteador-title">
       <div class="split-copy">
-        <h2 id="roteador-title">O roteador escolhe a linha mais barata que é segura.</h2>
+        <h2 id="roteador-title">Cada passo usa o caminho mais barato que é seguro.</h2>
         <p>Se o passo se resolve por arquivo ou HTTP, a tela nem é tocada. Se a árvore de acessibilidade aponta um alvo claro, o clique vai por ela. A visão só entra com confiança abaixo de 0,70 ou com dois candidatos a menos de 0,12 um do outro: primeiro um VLM local, depois o próprio agente.</p>
         <form class="router-form" id="router-form" onsubmit="return false">
           <label class="check">
@@ -160,10 +217,51 @@
       </figure>
     </section>
 
+    <!-- Control: try it and stop it ---------------------------------------- -->
+    <section class="section" id="controle" aria-labelledby="controle-title">
+      <h2 id="controle-title">O agente trabalha, e você pode parar tudo.</h2>
+      <p class="section-lede">O controle físico vem desligado. Rode a simulação e pare no meio, pelo botão ou com <kbd>Esc</kbd>: a borda fica vermelha, a sessão para e a próxima ação é rejeitada.</p>
+      <div class="control-grid">
+        <figure class="map" aria-labelledby="map-caption">
+          <div class="map-head">
+            <figcaption id="map-caption">Formulário, download e conferência do arquivo</figcaption>
+            <span class="tag">Simulação</span>
+          </div>
+          <svg class="map-svg" id="map-svg" role="img" aria-label="Mapa da sessão: oito estações do open ao relatório, em três trilhos, code, uia e vision"></svg>
+          <div class="map-foot">
+            <p class="readout" id="readout" aria-live="polite">Pronto. A sessão abre no monitor 0 e segue pela árvore de acessibilidade.</p>
+            <div class="map-controls">
+              <div class="map-buttons">
+                <button class="btn btn-primary" type="button" id="run">
+                  <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 2.8v10.4L13 8z" fill="currentColor"/></svg>
+                  <span id="run-label">Executar</span>
+                </button>
+                <button class="btn btn-stop" type="button" id="stop" disabled aria-keyshortcuts="Escape">Parar <kbd>Esc</kbd></button>
+              </div>
+              <dl class="meters">
+                <div><dt>Chamadas</dt><dd><span id="m-calls">0</span>/100</dd></div>
+                <div><dt>Tempo</dt><dd><span id="m-time">0:00</span>/5:00</dd></div>
+                <div><dt>Passo</dt><dd><span id="m-step">0</span>/8</dd></div>
+              </dl>
+            </div>
+            <ol class="log" id="log" aria-label="Últimas linhas do desktop.jsonl"><li class="is-empty">desktop.jsonl vazio. Cada ação da sessão aparece aqui.</li></ol>
+          </div>
+        </figure>
+        <ol class="line" aria-label="Proteções de uma sessão">
+          <li><h3>Você liga</h3><p>Sem <code>ECHOFLOW_DESKTOP=1</code>, o controle do computador não fica disponível.</p></li>
+          <li><h3>No Ubuntu, o sistema também pergunta</h3><p>O <code>xdg-desktop-portal</code> pede consentimento antes de liberar tela, mouse e teclado.</p></li>
+          <li><h3>A borda acende</h3><p>O DeskLens marca o monitor enquanto o agente está no controle.</p></li>
+          <li><h3>A sessão tem limite</h3><p>Por padrão, são até 5 minutos, 100 chamadas e 55 s por ação.</p></li>
+          <li class="is-stop"><h3>Você pode parar</h3><p><code>stop</code> solta teclas e botões e bloqueia as próximas ações. No worker em Rust, soltar tudo leva cerca de 15 ms.</p></li>
+          <li><h3>Tudo fica registrado</h3><p>As ações vão para o <code>desktop.jsonl</code>. Nos testes, o <code>report.json</code> guarda o resultado conferido fora do modelo.</p></li>
+        </ol>
+      </div>
+    </section>
+
     <!-- Proof ------------------------------------------------------------- -->
     <section class="section" id="provas" aria-labelledby="provas-title">
       <h2 id="provas-title">65 de 69 execuções reais passaram. As 4 falhas continuam no repositório.</h2>
-      <p class="section-lede">Cada marca é uma execução versionada em <code>docs/evidence/</code>, com trilha <code>desktop.jsonl</code> e <code>report.json</code>. O resultado é conferido fora do modelo. Passe o cursor ou o foco numa marca para ver a execução.</p>
+      <p class="section-lede">Cada marca é uma execução versionada em <code>docs/evidence/</code>, com o registro das ações. Passe o cursor numa marca para ver a execução ou use as setas do teclado.</p>
 
       <div class="timetable" id="timetable">
         <div class="tt-legend" aria-hidden="true">
@@ -174,8 +272,7 @@
         <p class="tt-readout" id="tt-readout" aria-live="polite">Nenhuma execução selecionada.</p>
       </div>
 
-      <div class="proof-grid">
-        <figure class="bench" aria-labelledby="bench-title">
+      <figure class="bench" aria-labelledby="bench-title">
           <h3 id="bench-title">Worker nativo em Rust contra PowerShell</h3>
           <p class="fig-note">Mediana de 5 medições em ms, Windows 11. Escala logarítmica.</p>
           <div class="bench-legend" aria-hidden="true"><span><i class="sw rs"></i>Rust</span><span><i class="sw ps"></i>PowerShell</span></div>
@@ -184,42 +281,7 @@
             <thead><tr><th scope="col">Operação</th><th scope="col"><span class="sr-only">Barras</span></th><th scope="col">Rust</th><th scope="col">PS</th><th scope="col">Ganho</th></tr></thead>
             <tbody></tbody>
           </table>
-        </figure>
-
-        <div class="scen">
-          <h3>Cenários de ponta a ponta</h3>
-          <table class="scen-table">
-            <caption class="sr-only">Resultados por cenário</caption>
-            <tbody>
-              <tr><th scope="row">Formulário, download e SHA-256, Windows 11 com Claude Code</th><td>10/10</td></tr>
-              <tr><th scope="row">O mesmo fluxo no Ubuntu Wayland com Codex</th><td>10/10</td></tr>
-              <tr><th scope="row">Duas telas no Ubuntu, Codex autônomo</th><td>9/10</td></tr>
-              <tr><th scope="row">Ubuntu Wayland com Antigravity</th><td>9/10</td></tr>
-              <tr><th scope="row">CSV para LibreOffice Calc, 48 ações</th><td>5/5</td></tr>
-              <tr><th scope="row">Power BI, níveis L1 a L6, 13/13 checagens PBIR</th><td>6/6</td></tr>
-              <tr><th scope="row">Replay de tarefa gravada, sem clique na tela errada</th><td>10/10</td></tr>
-              <tr><th scope="row">Grounding com VLM local, 0,73 s por item</th><td>50/50</td></tr>
-              <tr><th scope="row">Testes unitários e de protocolo, mais 12 E2E</th><td>130</td></tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </section>
-
-    <!-- Control: the session line ------------------------------------------ -->
-    <section class="section split" id="controle" aria-labelledby="controle-title">
-      <div class="split-copy">
-        <h2 id="controle-title">Toda sessão percorre a mesma linha, do opt-in ao relatório.</h2>
-        <p>O controle físico vem desligado. Nenhuma etapa pode ser pulada, e o <code>stop</code> vale de qualquer ponto da linha.</p>
-      </div>
-      <ol class="line" aria-label="Etapas de uma sessão">
-        <li><h3>Você liga</h3><p>Sem <code>ECHOFLOW_DESKTOP=1</code>, só existe a ferramenta de diagnóstico, somente leitura.</p></li>
-        <li><h3>O sistema pergunta</h3><p>No Ubuntu Wayland, o <code>xdg-desktop-portal</code> pede consentimento antes de liberar tela, mouse e teclado.</p></li>
-        <li><h3>A borda acende</h3><p>O DeskLens marca as bordas do monitor enquanto o agente está no controle.</p></li>
-        <li><h3>Limites rígidos</h3><p>5 minutos por sessão, 100 chamadas e 55 s por ação. Passou disso, a sessão encerra.</p></li>
-        <li class="is-stop"><h3>Parada imediata</h3><p><code>stop</code> solta teclas e botões e encerra o worker em cerca de 15 ms. Ações depois disso são rejeitadas.</p></li>
-        <li><h3>Tudo fica registrado</h3><p>Cada clique e tecla vai para <code>desktop.jsonl</code>, com capturas de antes e depois. O <code>report.json</code> confere o resultado por fora.</p></li>
-      </ol>
+      </figure>
     </section>
 
     <!-- Install ------------------------------------------------------------ -->
@@ -244,7 +306,7 @@ npm.cmd run diagnose</code></pre><button class="copy" type="button" aria-label="
               </li>
               <li>
                 <h3>Ative o worker nativo, se quiser</h3>
-                <p>Baixe <code>echoflow-win-worker-windows-x64.exe</code> da <a href="https://github.com/giuliagranado/EchoFlow/releases/tag/v0.3.1" rel="noopener">release v0.3.1</a> e salve como <code>dist/echoflow-win-worker.exe</code>. Sem ele, o fallback em PowerShell funciona sozinho.</p>
+                <p>Baixe <code>echoflow-win-worker-windows-x64.exe</code> da <a href="https://github.com/giuliagranado/EchoFlow/releases/tag/v0.3.2" rel="noopener">release v0.3.2</a> e salve como <code>dist/echoflow-win-worker.exe</code>. Sem ele, o fallback em PowerShell funciona sozinho.</p>
               </li>
               <li>
                 <h3>Gere a configuração do agente</h3>
@@ -304,7 +366,7 @@ npm run diagnose</code></pre><button class="copy" type="button" aria-label="Copi
         </details>
         <details>
           <summary>Preciso instalar Rust no Windows?</summary>
-          <p>Não. Baixe o executável pronto da release v0.3.1 ou use o fallback em PowerShell, que funciona sem nada extra. Rust só é necessário para compilar o worker você mesmo.</p>
+          <p>Não. Baixe o executável pronto da release v0.3.2 ou use o fallback em PowerShell, que funciona sem nada extra. Rust só é necessário para compilar o worker você mesmo.</p>
         </details>
         <details>
           <summary>Funciona com modelos locais, offline?</summary>
@@ -321,14 +383,15 @@ npm run diagnose</code></pre><button class="copy" type="button" aria-label="Copi
   <footer class="foot">
     <div class="foot-inner">
       <a class="brand" href="#topo" aria-label="EchoFlow, voltar ao início">
-        <img src="./assets/logo.svg" alt="" width="24" height="24">
+        <svg class="mark" viewBox="0 0 64 64" width="24" height="24" aria-hidden="true"><g transform="translate(0 6)"><path class="mark-route" d="M28 28 L45 45 H58"/><path class="mark-head" d="M5 5 L17 43 L25 25 L43 17 Z"/></g></svg>
         <span>EchoFlow</span>
       </a>
-      <p><a href="https://github.com/giuliagranado/EchoFlow" rel="noopener">Repositório</a> <a href="https://github.com/giuliagranado/EchoFlow/releases/tag/v0.3.1" rel="noopener">Release v0.3.1</a> <span>Licença MIT</span></p>
+      <p><a href="https://github.com/giuliagranado/EchoFlow" rel="noopener">Repositório</a> <a href="https://github.com/giuliagranado/EchoFlow/releases/tag/v0.3.2" rel="noopener">Release v0.3.2</a> <span>Licença MIT</span></p>
     </div>
   </footer>
 
   <script src="./runs.js"></script>
+  <script src="./run-multiapp.js"></script>
   <script src="./main.js"></script>
 </body>
 </html>
