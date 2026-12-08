@@ -1,5 +1,6 @@
 # EchoFlow
 
+
 **Automação de desktop híbrida, local e auditável sob controle humano** para **Windows** e **Ubuntu Wayland**, conectando agentes de IA (**Antigravity**, **Claude Code** e **Codex**) a qualquer software via **MCP (Model Context Protocol)**.
 
 - **Página pública (HTTPS, com simulação interativa):** https://giuliagranado.github.io/EchoFlow/
