@@ -53,12 +53,25 @@ export class ImageHistoryBuffer {
     this.addObservation({ text: str });
   }
 
-  /** Adds an observation (text + optional screenshot) and compacts when the watermark is reached. */
-  addObservation({ text, image, mimeType = 'image/jpeg', action = 'observe', result = 'ok' }) {
+  /** Adds an observation (text + optional screenshot or image list) and compacts when the watermark is reached. */
+  addObservation({ text, image, images, mimeType = 'image/jpeg', action = 'observe', result = 'ok' }) {
     const content = [{ type: 'text', text: String(text) }];
-    if (image) content.push({ type: 'image', data: image, mimeType, k: ++this.seq, action, result });
+    let addedImages = 0;
+    if (image) {
+      content.push({ type: 'image', data: image, mimeType, k: ++this.seq, action, result });
+      addedImages++;
+    }
+    if (Array.isArray(images)) {
+      for (const img of images) {
+        const data = typeof img === 'string' ? img : img?.data;
+        if (!data) continue;
+        const imgMime = (typeof img === 'object' && img?.mimeType) ? img.mimeType : mimeType;
+        content.push({ type: 'image', data, mimeType: imgMime, k: ++this.seq, action, result });
+        addedImages++;
+      }
+    }
     this.messages.push({ role: 'user', content });
-    if (image && this.imageCount >= this.compactAt) this.compact();
+    if (addedImages > 0 && this.imageCount >= this.compactAt) this.compact();
   }
 
   compact() {

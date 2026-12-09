@@ -1,9 +1,10 @@
 import { execFile, spawn } from 'node:child_process';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { existsSync, realpathSync, watch } from 'node:fs';
+import { createReadStream, createWriteStream, existsSync, realpathSync, watch } from 'node:fs';
 import { copyFile, mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
+import { homedir } from 'node:os';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -65,7 +66,19 @@ import {
   parseReferenceDocument,
 } from './document-parser.mjs';
 import { extractRunMemories, prepareTaskPlan } from './prompt-adapter.mjs';
+import { createScreenRecorder } from './screen-recorder.mjs';
 import { applySetupAction, diagnoseSetupWithAi } from './setup-assistant.mjs';
+import {
+  MAX_VIDEO_UPLOAD_BYTES,
+  analyzeVideoFile,
+  buildAdaptiveExecutionPrompt,
+  isAdaptiveVideoTask,
+  isSupportedVideoFilename,
+  sanitizeVideoFilename,
+  saveAdaptiveVideoTask,
+  validateAdaptiveVideoTask,
+  videoMimeTypeForExt,
+} from './video-analyzer.mjs';
 
 const APP_DIR = fileURLToPath(new URL('./', import.meta.url));
 const REPO_ROOT = fileURLToPath(new URL('../', import.meta.url));
@@ -484,6 +497,114 @@ async function readRawBody(req, maxBytes = MAX_UPLOAD_BYTES) {
   return Buffer.concat(chunks);
 }
 
+async function streamBodyToFile(req, destPath, maxBytes = MAX_VIDEO_UPLOAD_BYTES) {
+  await mkdir(dirname(destPath), { recursive: true });
+  let size = 0;
+  const ws = createWriteStream(destPath);
+  const cleanupPartial = async () => {
+    try { ws.destroy(); } catch {}
+    await rm(destPath, { force: true }).catch(() => {});
+  };
+  try {
+    for await (const chunk of req) {
+      size += chunk.length;
+      if (size > maxBytes) {
+        await cleanupPartial();
+        throw Object.assign(new Error(`Vídeo excede o limite de ${Math.round(maxBytes / (1024 * 1024))} MB.`), { statusCode: 413 });
+      }
+      if (!ws.write(chunk)) {
+        await once(ws, 'drain');
+      }
+    }
+    await new Promise((resolveEnd, rejectEnd) => {
+      ws.once('error', rejectEnd);
+      ws.end(resolveEnd);
+    });
+    if (size === 0) {
+      await rm(destPath, { force: true }).catch(() => {});
+      throw Object.assign(new Error('O arquivo enviado está vazio.'), { statusCode: 400 });
+    }
+    return size;
+  } catch (err) {
+    await cleanupPartial();
+    throw err;
+  }
+}
+
+async function sendFileWithRange(req, res, filePath, contentType = 'application/octet-stream') {
+  const info = await stat(filePath).catch(err => (err.code === 'ENOENT' ? null : Promise.reject(err)));
+  if (!info || !info.isFile()) {
+    return sendText(res, 404, 'File not found');
+  }
+  const total = info.size;
+  const rangeHeader = typeof req.headers.range === 'string' ? req.headers.range.trim() : '';
+  const baseHeaders = {
+    'Content-Type': contentType,
+    'Accept-Ranges': 'bytes',
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY',
+    'Referrer-Policy': 'no-referrer',
+    'Cache-Control': 'no-store',
+  };
+
+  if (rangeHeader) {
+    const match = /^bytes=(\d*)-(\d*)$/i.exec(rangeHeader);
+    if (!match) {
+      res.writeHead(416, { ...baseHeaders, 'Content-Range': `bytes */${total}` });
+      res.end();
+      return;
+    }
+    let start;
+    let end;
+    if (!match[1] && match[2]) {
+      const suffix = Number.parseInt(match[2], 10);
+      start = Math.max(0, total - suffix);
+      end = total - 1;
+    } else {
+      start = Number.parseInt(match[1] || '0', 10);
+      end = match[2] ? Math.min(total - 1, Number.parseInt(match[2], 10)) : total - 1;
+    }
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start > end || start >= total) {
+      res.writeHead(416, { ...baseHeaders, 'Content-Range': `bytes */${total}` });
+      res.end();
+      return;
+    }
+    res.writeHead(206, {
+      ...baseHeaders,
+      'Content-Range': `bytes ${start}-${end}/${total}`,
+      'Content-Length': end - start + 1,
+    });
+    if (req.method === 'HEAD') {
+      res.end();
+      return;
+    }
+    await new Promise((resolvePipe, rejectPipe) => {
+      const rs = createReadStream(filePath, { start, end });
+      rs.on('error', rejectPipe);
+      res.on('close', () => rs.destroy());
+      rs.on('end', resolvePipe);
+      rs.pipe(res);
+    });
+    return;
+  }
+
+  res.writeHead(200, {
+    ...baseHeaders,
+    'Content-Length': total,
+  });
+  if (req.method === 'HEAD') {
+    res.end();
+    return;
+  }
+  await new Promise((resolvePipe, rejectPipe) => {
+    const rs = createReadStream(filePath);
+    rs.on('error', rejectPipe);
+    res.on('close', () => rs.destroy());
+    rs.on('end', resolvePipe);
+    rs.pipe(res);
+  });
+}
+
 function sendJson(res, statusCode, payload) {
   const body = JSON.stringify(payload);
   res.writeHead(statusCode, {
@@ -542,6 +663,7 @@ export function createAppServer(options = {}) {
   const dataDir = defaultDataDir(REPO_ROOT);
   const runsDir = resolve(options.runsDir ?? process.env.ECHOFLOW_APP_RUNS_DIR ?? resolve(dataDir, 'app-runs'));
   const tasksDir = resolve(options.tasksDir ?? process.env.ECHOFLOW_TASKS_DIR ?? resolve(dataDir, 'tasks'));
+  const contextVideosDir = resolve(options.contextVideosDir ?? resolve(dataDir, 'context-videos'));
   const memoriesDir = resolve(options.memoriesDir ?? defaultMemoriesDir(REPO_ROOT));
   const configPath = resolve(options.configPath ?? defaultConfigPath(REPO_ROOT));
   const secretsPath = resolve(options.secretsPath ?? resolve(dirname(configPath), APP_SECRETS_FILENAME));
@@ -550,6 +672,8 @@ export function createAppServer(options = {}) {
   const harnessEnv = options.harnessEnv ?? {};
   const replayTaskFn = options.replayTask ?? replayTask;
   const runHarnessGoalFn = options.runHarnessGoal ?? runHarnessGoal;
+  const analyzeVideoFn = options.analyzeVideoFile ?? analyzeVideoFile;
+  const runVisionTurnFn = options.runVisionTurn;
   const preflightFn = options.preflight ?? runPreflight;
   const installToolFn = options.installTool ?? installLocalTool;
   const loginToolFn = options.loginTool ?? loginLocalTool;
@@ -610,6 +734,28 @@ export function createAppServer(options = {}) {
   const contextFiles = new Map();
   let runSeq = 0;
   let activeInstall = null;
+  const screenRecorder = options.screenRecorder ?? createScreenRecorder({
+    dataDir: options.recorderDataDir ?? dataDir,
+    env: { ...process.env, ...harnessEnv },
+    repoRoot: REPO_ROOT,
+  });
+
+  async function cleanupContextDoc(doc) {
+    if (doc?.assetsDir) {
+      await rm(doc.assetsDir, { recursive: true, force: true }).catch(() => {});
+    }
+  }
+
+  async function registerContextDoc(doc) {
+    while (contextFiles.size >= 40) {
+      const oldestKey = contextFiles.keys().next().value;
+      if (oldestKey === undefined) break;
+      const oldest = contextFiles.get(oldestKey);
+      contextFiles.delete(oldestKey);
+      await cleanupContextDoc(oldest);
+    }
+    contextFiles.set(doc.id, doc);
+  }
 
   function serializeContextFile(doc, { includeText = false } = {}) {
     return {
@@ -626,6 +772,17 @@ export function createAppServer(options = {}) {
       suggestedTitle: doc.suggestedTitle,
       preview: doc.preview,
       uploadedAt: doc.uploadedAt,
+      ...(doc.kind === 'video' ? {
+        suggestedGoal: doc.suggestedGoal ?? '',
+        suggestedCriterion: doc.suggestedCriterion ?? '',
+        video: doc.video ?? null,
+        analysis: doc.analysis ?? null,
+        adaptiveSteps: doc.adaptiveSteps ?? [],
+        videoUrl: `/api/context-files/${encodeURIComponent(doc.id)}/video`,
+        storyboardUrl: doc.video?.storyboardFilename
+          ? `/api/context-files/${encodeURIComponent(doc.id)}/assets/${encodeURIComponent(doc.video.storyboardFilename)}`
+          : null,
+      } : {}),
       ...(includeText ? { text: doc.text } : {}),
     };
   }
@@ -862,9 +1019,37 @@ export function createAppServer(options = {}) {
       try {
         const raw = await readFile(fullPath, 'utf8');
         const parsed = JSON.parse(raw);
-        validateTask(parsed);
         const info = await stat(fullPath);
         const id = entry.name.replace(/\.json$/i, '');
+        if (isAdaptiveVideoTask(parsed)) {
+          validateAdaptiveVideoTask(parsed);
+          const mutatingStepsCount = parsed.adaptiveSteps.filter(s => Boolean(s?.altersContent)).length;
+          tasks.push({
+            id,
+            filename: entry.name,
+            kind: 'adaptive_video',
+            executionMode: 'adaptive',
+            source: parsed.source || 'upload',
+            name: parsed.name,
+            goal: parsed.goal,
+            tool: parsed.tool,
+            stepsCount: parsed.adaptiveSteps.length,
+            mutatingStepsCount,
+            verification: null,
+            durationSec: parsed.video?.durationSec ?? 0,
+            apps: parsed.analysis?.apps ?? [],
+            analysisSummary: parsed.analysis?.summary ?? '',
+            videoUrl: `/api/tasks/${encodeURIComponent(id)}/video`,
+            storyboardUrl: parsed.video?.storyboardFilename
+              ? `/api/tasks/${encodeURIComponent(id)}/thumbnails/${encodeURIComponent(parsed.video.storyboardFilename)}`
+              : null,
+            done: parsed.done,
+            history: parsed.history,
+            updatedAt: info.mtime.toISOString(),
+          });
+          continue;
+        }
+        validateTask(parsed);
         const mutatingStepsCount = parsed.steps.filter(s => classifyStepMutation(s).altersContent).length;
         tasks.push({
           id,
@@ -895,13 +1080,69 @@ export function createAppServer(options = {}) {
       if (err.code === 'ENOENT') throw Object.assign(new Error(`Task not found: ${id}`), { statusCode: 404 });
       throw err;
     });
-    const task = validateTask(JSON.parse(raw));
+    const parsed = JSON.parse(raw);
+    const task = isAdaptiveVideoTask(parsed)
+      ? validateAdaptiveVideoTask(parsed)
+      : validateTask(parsed);
     return { id, taskPath, task };
   }
 
   async function buildTaskPreview(rawId) {
     const { id, task } = await loadSavedTask(rawId);
     const assetsDir = resolve(tasksDir, `${id}.assets`);
+
+    if (isAdaptiveVideoTask(task)) {
+      const steps = task.adaptiveSteps.map((step, index) => ({
+        index,
+        stepNumber: step.index ?? index + 1,
+        action: 'adaptive',
+        args: {
+          action: 'adaptive',
+          target: step.target,
+          adaptationHint: step.adaptationHint,
+          timestampSec: step.timestampSec ?? 0,
+        },
+        intent: step.intent,
+        target: step.target,
+        adaptationHint: step.adaptationHint,
+        expectedOutcome: step.expectedOutcome,
+        timestampSec: step.timestampSec ?? 0,
+        expect: { adaptive: step.expectedOutcome },
+        hasPrecondition: true,
+        isPointStep: false,
+        hasAnchor: true,
+        altersContent: Boolean(step.altersContent),
+        alterLabel: step.altersContent ? 'altera conteúdo' : null,
+        alterReason: step.altersContent ? 'Pode modificar conteúdo na tela' : null,
+        thumbnailUrl: step.keyframeFilename
+          ? `/api/tasks/${encodeURIComponent(id)}/thumbnails/${encodeURIComponent(step.keyframeFilename)}`
+          : null,
+      }));
+      return {
+        id,
+        kind: 'adaptive_video',
+        executionMode: 'adaptive',
+        source: task.source || 'upload',
+        name: task.name,
+        goal: task.goal,
+        tool: task.tool,
+        video: task.video,
+        videoUrl: `/api/tasks/${encodeURIComponent(id)}/video`,
+        storyboardUrl: task.video?.storyboardFilename
+          ? `/api/tasks/${encodeURIComponent(id)}/thumbnails/${encodeURIComponent(task.video.storyboardFilename)}`
+          : null,
+        analysis: task.analysis,
+        done: task.done,
+        history: task.history,
+        stepsCount: steps.length,
+        mutatingStepsCount: steps.filter(s => s.altersContent).length,
+        verification: null,
+        canRepairVerification: false,
+        requiresConfirmation: true,
+        steps,
+      };
+    }
+
     let assetFiles = new Set();
     try {
       const files = await readdir(assetsDir);
@@ -1076,6 +1317,391 @@ export function createAppServer(options = {}) {
       return { ok: true, id: run.id, status: run.status, abortedByUser: userSpaceAbort, processKilled, desktopStop };
     })();
     return run.stoppingPromise;
+  }
+
+  async function resolveAnalysisEngine(requestedHarness) {
+    const clean = String(requestedHarness ?? '').trim();
+    if (['claude', 'codex', 'agy', 'local', 'anthropic', 'openai'].includes(clean)) {
+      return clean;
+    }
+    const pf = await getPreflightCached({ refresh: false }).catch(() => null);
+    if (clean === 'orchestrator' && pf) {
+      const team = buildOrchestratorTeam(pf, { mode: 'desktop', env: effectiveEnv() });
+      return team.planner?.engine || team.harnessFallback || pf.recommendedHarness || '';
+    }
+    return pf?.recommendedHarness || '';
+  }
+
+  async function ingestVideoIntoContext({
+    sourcePath,
+    moveSource = false,
+    originalFilename,
+    sizeBytes = null,
+    userGoal = '',
+    harness = '',
+    recorded = false,
+    runEnv = effectiveEnv(),
+  }) {
+    const cleanName = sanitizeVideoFilename(originalFilename || basename(sourcePath));
+    const ext = extname(cleanName).toLowerCase() || extname(sourcePath).toLowerCase() || '.mp4';
+    const docId = `ctx-${Date.now()}-${randomBytes(4).toString('hex')}`;
+    const assetsDir = resolve(contextVideosDir, docId);
+    const storedVideoPath = resolve(assetsDir, `source${ext}`);
+    await mkdir(assetsDir, { recursive: true });
+
+    try {
+      if (resolve(sourcePath) !== storedVideoPath) {
+        if (moveSource) {
+          await rename(sourcePath, storedVideoPath).catch(async () => {
+            await copyFile(sourcePath, storedVideoPath);
+            await rm(sourcePath, { force: true }).catch(() => {});
+          });
+        } else {
+          await copyFile(sourcePath, storedVideoPath);
+        }
+      }
+      const engine = await resolveAnalysisEngine(harness);
+      const analyzed = await analyzeVideoFn({
+        videoPath: storedVideoPath,
+        originalFilename: cleanName,
+        sizeBytes,
+        assetsDir,
+        userGoal,
+        recorded,
+        engine,
+        env: runEnv,
+        toolsDir,
+        acpHost: engine === 'agy' ? sharedAcpHost() : null,
+        ...(runVisionTurnFn ? { runVisionTurnFn } : {}),
+        ...(options.videoExecFile ? { execFileFn: options.videoExecFile } : {}),
+      });
+      const doc = {
+        id: docId,
+        uploadedAt: new Date().toISOString(),
+        videoPath: storedVideoPath,
+        assetsDir,
+        ...analyzed,
+      };
+      await registerContextDoc(doc);
+      return doc;
+    } catch (err) {
+      await rm(assetsDir, { recursive: true, force: true }).catch(() => {});
+      throw err;
+    }
+  }
+
+  async function startFreeformExecution({
+    idPrefix = 'run',
+    kind = 'freeform',
+    taskId = null,
+    goal,
+    criterion,
+    requestedHarness,
+    harness,
+    orchestratorTeam = null,
+    mode = 'desktop',
+    monitor = 0,
+    profile = null,
+    timeoutMs = 1_800_000,
+    proportionalSteps = 600,
+    unlimitedTime = false,
+    virtualMemories = false,
+    allowExecutor = true,
+    fixtureUrl = '',
+    adaptedPrompt = '',
+    stepsPlan = [],
+    memoriesContext = '',
+    referenceContext = '',
+    referenceFiles = [],
+    runEnv,
+  }) {
+    if (screenRecorder.getStatus().recording) {
+      throw Object.assign(new Error('Há uma gravação de tela ativa. Pare ou descarte a gravação antes de iniciar uma tarefa.'), { statusCode: 409 });
+    }
+    const existingActive = [...runs.values()].find(r => r.status === 'running');
+    if (runStartPending || existingActive) {
+      const err = Object.assign(
+        new Error(
+          existingActive
+            ? `Já existe uma execução ativa (${existingActive.id}). Pare-a antes de iniciar outra.`
+            : 'Já existe uma execução sendo iniciada. Aguarde um instante.',
+        ),
+        { statusCode: 409 },
+      );
+      if (existingActive) err.activeRunId = existingActive.id;
+      throw err;
+    }
+
+    const isOrchestratedInProcess = harness === 'orchestrator';
+    const isDirectFast = harness === 'local' || harness === 'anthropic' || harness === 'openai';
+    if (!options.runFast && !isOrchestratedInProcess) {
+      if (harness === 'anthropic' && !runEnv.ANTHROPIC_API_KEY) {
+        throw Object.assign(new Error('Chave ANTHROPIC_API_KEY não configurada. Abra "Configurações" e salve sua chave de API.'), { statusCode: 400 });
+      }
+      if (harness === 'openai' && !runEnv.OPENAI_API_KEY) {
+        throw Object.assign(new Error('Chave OPENAI_API_KEY não configurada. Abra "Configurações" e salve sua chave de API.'), { statusCode: 400 });
+      }
+    }
+    const usesDefaultRunner = !options.runHarnessGoal && !options.AcpHostClass && !options.agyBin && !isOrchestratedInProcess;
+    if (usesDefaultRunner) {
+      const binErr = checkHarnessBinaryError(harness, runEnv);
+      if (binErr) throw Object.assign(new Error(binErr), { statusCode: 400 });
+    }
+
+    const host = harness === 'agy' ? sharedAcpHost() : null;
+    const id = `${idPrefix}-${Date.now()}-${++runSeq}`;
+    const outDir = resolve(runsDir, id);
+    const auditDir = resolve(outDir, mode);
+    const abortFile = resolve(outDir, 'user-abort.flag');
+    runStartPending = true;
+    let run;
+    try {
+      await mkdir(auditDir, { recursive: true });
+      run = createRunRecord({
+        id,
+        kind,
+        status: 'running',
+        goal,
+        criterion,
+        harness: requestedHarness,
+        mode,
+        monitor: mode === 'desktop' && Number.isInteger(monitor) && monitor >= 0 ? monitor : 0,
+        profile,
+        taskId,
+        team: orchestratorTeam,
+        virtualMemories,
+        referenceFiles,
+        outDir,
+        auditDir,
+        abortFile,
+      });
+    } finally {
+      runStartPending = false;
+    }
+
+    const childRuntimeEnv = {
+      ...runEnv,
+      ECHOFLOW_OWNER_PIDS: buildOwnerPids(),
+      ECHOFLOW_ABORT_FILE: abortFile,
+      ECHOFLOW_SESSION_MS: runEnv.ECHOFLOW_SESSION_MS || String(timeoutMs),
+      ECHOFLOW_MAX_STEPS: runEnv.ECHOFLOW_MAX_STEPS || String(proportionalSteps),
+    };
+
+    const cliArgs = [
+      HARNESS_RUN_SCRIPT,
+      '--harness', harness,
+      '--mode', mode,
+      '--goal', goal,
+      '--criterion', criterion,
+      '--out-dir', outDir,
+      '--audit-dir', auditDir,
+      '--timeout-ms', String(timeoutMs),
+    ];
+    if (adaptedPrompt) {
+      const adaptedFile = resolve(outDir, 'adapted-prompt.txt');
+      await writeFile(adaptedFile, adaptedPrompt, 'utf8');
+      cliArgs.push('--adapted-prompt-file', adaptedFile);
+    }
+    if (memoriesContext) {
+      const memoriesFile = resolve(outDir, 'memories.txt');
+      await writeFile(memoriesFile, memoriesContext, 'utf8');
+      cliArgs.push('--memories-file', memoriesFile);
+    }
+    if (referenceContext) {
+      const contextFile = resolve(outDir, 'reference-context.txt');
+      await writeFile(contextFile, referenceContext, 'utf8');
+      cliArgs.push('--context-file', contextFile);
+    }
+    if (mode === 'desktop') cliArgs.push('--monitor', String(run.monitor));
+    if (fixtureUrl) cliArgs.push('--fixture-url', fixtureUrl);
+    if (profile) cliArgs.push('--profile', profile);
+    if (allowExecutor && mode === 'desktop') cliArgs.push('--allow-executor');
+    if (virtualMemories) {
+      cliArgs.push('--virtual-memories');
+      childRuntimeEnv.ECHOFLOW_EMIT_PLAYBOOK_EVENTS = '1';
+    }
+
+    const finishRun = async (code, error, explicitStatus = null) => {
+      run.exitCode = code;
+      run.child = null;
+      if (error && !run.error) run.error = error;
+      await syncRunAudit(run).catch(() => {});
+      if (!run.stopRequested) {
+        run.status = explicitStatus || (code === 0 ? 'completed' : 'failed');
+        if (code !== 0 && !run.error) {
+          const reportRaw = await readFile(resolve(outDir, 'report.json'), 'utf8').catch(() => '');
+          if (reportRaw) {
+            try {
+              const rep = JSON.parse(reportRaw);
+              if (Array.isArray(rep?.episodes) && !run.episodes) run.episodes = rep.episodes;
+              if (Array.isArray(rep?.agentNotes) && !run.agentNotes) run.agentNotes = rep.agentNotes;
+              if (rep?.error) run.error = String(rep.error);
+              else if (rep?.timedOut) {
+                run.error = timeoutMs > 0
+                  ? `Tempo limite de ${Math.round(timeoutMs / 60000)} min excedido (timedOut).`
+                  : 'Tempo limite excedido (timedOut).';
+              }
+            } catch {}
+          }
+          if (!run.error) {
+            run.error = `Harness encerrou com código ${code}`;
+          }
+        }
+        run.finishedAt = run.finishedAt ?? new Date().toISOString();
+        broadcast(run, 'status', serializeRun(run));
+        broadcast(run, 'done', serializeRun(run));
+        triggerAutoLearn(run);
+      }
+      stopAuditWatcherIfIdle(run);
+    };
+
+    const pushRunLog = (stream, chunk) => {
+      const text = String(chunk);
+      const entry = { timestamp: new Date().toISOString(), stream, text };
+      run.logs.push(entry);
+      if (run.logs.length > 200) run.logs.shift();
+      broadcast(run, 'output', entry);
+    };
+
+    if (isOrchestratedInProcess || isDirectFast) {
+      const controller = new AbortController();
+      run.abortController = controller;
+      ensureAuditWatcher(run);
+      const usesCustomOrchestrator = isOrchestratedInProcess && Boolean(options.runOrchestrated);
+      const usesCustomFast = isDirectFast && Boolean(options.runFast);
+      const desktop = (usesCustomOrchestrator || usesCustomFast)
+        ? undefined
+        : new DesktopSession(
+            undefined,
+            undefined,
+            {
+              steps: unlimitedTime ? Number.POSITIVE_INFINITY : proportionalSteps,
+              sessionMs: unlimitedTime ? Number.POSITIVE_INFINITY : timeoutMs,
+              requestMs: 55_000,
+            },
+            auditDir,
+            isOrchestratedInProcess ? 'orchestrator' : `fast-${harness}`,
+            undefined,
+            childRuntimeEnv,
+          );
+      const runner = isOrchestratedInProcess ? runOrchestratedFn : runFastFn;
+      run.localPromise = runner({
+        goal,
+        criterion,
+        adaptedPrompt,
+        stepsPlan: Array.isArray(stepsPlan) ? stepsPlan : [],
+        memoriesContext,
+        referenceContext,
+        virtualMemories,
+        ...(isOrchestratedInProcess ? {
+          team: orchestratorTeam,
+          toolsDir,
+          acpHost: orchestratorTeam?.escalator?.engine === 'agy' || orchestratorTeam?.judge?.engine === 'agy' ? sharedAcpHost() : null,
+          onRole: info => {
+            run.activeRole = info;
+            broadcast(run, 'role', info);
+          },
+        } : {
+          motor: harness,
+        }),
+        timeoutMs,
+        maxSteps: unlimitedTime ? 0 : Math.max(40, Math.min(200, Math.round((timeoutMs / 60_000) * 4))),
+        profile: profile ?? 'balanced',
+        monitor: run.monitor,
+        env: childRuntimeEnv,
+        signal: controller.signal,
+        ...(desktop ? { desktop } : {}),
+        log: evt => {
+          if ((evt?.type === 'virtual-memories' || evt?.type === 'virtual-research') && evt.playbook) {
+            applyRunPlaybook(run, evt.playbook, evt.type === 'virtual-research' ? evt.query : null);
+          }
+          pushRunLog('stdout', JSON.stringify(evt) + '\n');
+        },
+      }).then(async result => {
+        pushRunLog('stdout', JSON.stringify(result) + '\n');
+        const ok = result?.status === 'completed';
+        const explicitStatus = result?.status === 'unverified' ? 'unverified' : null;
+        const errMsg = ok ? null : (result?.summary || `Motor ${harness} encerrou com status: ${result?.status ?? 'failed'}`);
+        await finishRun(ok ? 0 : 1, errMsg, explicitStatus);
+      }, async err => {
+        const msg = String(err?.message ?? err);
+        pushRunLog('stderr', msg + '\n');
+        await finishRun(1, msg);
+      });
+      return run;
+    }
+
+    if (host) {
+      const warm = host.running;
+      acpRunSeq += 1;
+      const acpServerName = acpRunSeq === 1 ? ACP_SERVER_NAME : `${ACP_SERVER_NAME}-${acpRunSeq}`;
+      run.acp = { warm, serverName: acpServerName };
+      ensureAuditWatcher(run);
+      run.acpPromise = runHarnessGoalFn({
+        harness, mode, goal, criterion, adaptedPrompt, memoriesContext, referenceContext, timeoutMs, outDir, auditDir,
+        env: {
+          ECHOFLOW_OWNER_PIDS: childRuntimeEnv.ECHOFLOW_OWNER_PIDS,
+          ECHOFLOW_ABORT_FILE: abortFile,
+        },
+        ...(mode === 'desktop' ? { monitor: run.monitor } : {}),
+        ...(fixtureUrl ? { fixtureUrl } : {}),
+        ...(profile ? { profile } : {}),
+        ...(allowExecutor && mode === 'desktop' ? { allowExecutor: true } : { allowExecutor: false }),
+        ...(virtualMemories ? { virtualMemories: true } : {}),
+        onPlaybook: pb => applyRunPlaybook(run, pb),
+        acpHost: host,
+        acpServerName,
+      }).then(async report => {
+        run.acp = { warm, ...(report.acp ?? {}) };
+        pushRunLog('stdout', JSON.stringify(report) + '\n');
+        if (report.error && !report.acp?.sessionId && acpHost === host) {
+          acpHost = null;
+          await host.close?.().catch(() => {});
+        }
+        const failed = report.error || report.timedOut || (report.exitCode !== 0 && report.exitCode !== null);
+        await finishRun(failed ? (report.exitCode || 1) : 0, report.error ?? null);
+      }, async err => {
+        if (acpHost === host) {
+          acpHost = null;
+          await host.close?.().catch(() => {});
+        }
+        await finishRun(1, String(err?.message ?? err));
+      });
+      return run;
+    }
+
+    const child = spawn(process.execPath, cliArgs, {
+      cwd: REPO_ROOT,
+      env: childRuntimeEnv,
+      detached: process.platform !== 'win32',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+    });
+    run.child = child;
+    ensureAuditWatcher(run);
+
+    let cliStdoutLineBuf = '';
+    child.stdout.on('data', chunk => {
+      pushRunLog('stdout', chunk);
+      if (!virtualMemories) return;
+      cliStdoutLineBuf += String(chunk);
+      const lines = cliStdoutLineBuf.split('\n');
+      cliStdoutLineBuf = lines.pop() ?? '';
+      for (const ln of lines) {
+        const t = ln.trim();
+        if (!t.startsWith('{') || !t.includes('__echoflowPlaybook')) continue;
+        try {
+          const parsed = JSON.parse(t);
+          if (parsed?.__echoflowPlaybook) applyRunPlaybook(run, parsed.__echoflowPlaybook);
+        } catch {}
+      }
+    });
+    child.stderr.on('data', chunk => pushRunLog('stderr', chunk));
+    child.on('error', err => {
+      run.error = String(err?.message ?? err);
+    });
+    child.on('close', code => finishRun(code));
+    return run;
   }
 
   async function handleRequest(req, res) {
@@ -1274,6 +1900,28 @@ export function createAppServer(options = {}) {
       }
     }
 
+    if (req.method === 'POST' && pathname === '/api/preflight/reset-permissions') {
+      const env = effectiveEnv();
+      const portalTokenPath = env.ECHOFLOW_PORTAL_TOKEN_FILE?.trim()
+        || resolve(homedir(), '.config', 'echoflow', 'portal-restore-token');
+      const recorderTokenPath = env.ECHOFLOW_RECORDER_TOKEN_FILE?.trim()
+        || resolve(homedir(), '.config', 'echoflow', 'recorder-restore-token');
+      const cleared = [];
+      for (const tokenPath of [portalTokenPath, recorderTokenPath]) {
+        const existed = existsSync(tokenPath);
+        await rm(tokenPath, { force: true }).catch(() => {});
+        if (existed) cleared.push(basename(tokenPath));
+      }
+      invalidatePreflightCache();
+      const preflight = await getPreflightCached({ refresh: true }).catch(() => null);
+      return sendJson(res, 200, {
+        ok: true,
+        cleared,
+        message: 'Permissões de tela reiniciadas. Na próxima execução ou gravação (REC), o sistema exibirá novamente o diálogo para autorizar tela, mouse e teclado.',
+        ...(preflight ? { preflight } : {}),
+      });
+    }
+
     if (req.method === 'POST' && pathname === '/api/preflight/ai-assist') {
       const body = await readJsonBody(req);
       const pf = await getPreflightCached({ refresh: false });
@@ -1427,7 +2075,6 @@ export function createAppServer(options = {}) {
           harness = orchestratorTeam.harnessFallback;
         }
       }
-      const isOrchestratedInProcess = harness === 'orchestrator';
       const isDirectFast = harness === 'local' || harness === 'anthropic' || harness === 'openai';
       if (isDirectFast && mode !== 'desktop') {
         return sendJson(res, 400, { error: 'Motores diretos (Ollama, Anthropic API e OpenAI API) estão disponíveis apenas no modo Desktop real.' });
@@ -1442,29 +2089,6 @@ export function createAppServer(options = {}) {
       );
       if (body.criterionConfirmed !== true || !criterion) {
         return sendJson(res, 400, { error: 'Confirme as etapas antes de iniciar a execução.' });
-      }
-      const existingActive = [...runs.values()].find(r => r.status === 'running');
-      if (runStartPending || existingActive) {
-        return sendJson(res, 409, {
-          error: existingActive
-            ? `Já existe uma execução ativa (${existingActive.id}). Pare-a antes de iniciar outra.`
-            : 'Já existe uma execução sendo iniciada. Aguarde um instante.',
-          ...(existingActive ? { activeRunId: existingActive.id } : {}),
-        });
-      }
-
-      if (!options.runFast && !isOrchestratedInProcess) {
-        if (harness === 'anthropic' && !runEnv.ANTHROPIC_API_KEY) {
-          return sendJson(res, 400, { error: 'Chave ANTHROPIC_API_KEY não configurada. Abra "Configurações" e salve sua chave de API.' });
-        }
-        if (harness === 'openai' && !runEnv.OPENAI_API_KEY) {
-          return sendJson(res, 400, { error: 'Chave OPENAI_API_KEY não configurada. Abra "Configurações" e salve sua chave de API.' });
-        }
-      }
-      const usesDefaultRunner = !options.runHarnessGoal && !options.AcpHostClass && !options.agyBin && !isOrchestratedInProcess;
-      if (usesDefaultRunner) {
-        const binErr = checkHarnessBinaryError(harness, runEnv);
-        if (binErr) return sendJson(res, 400, { error: binErr });
       }
 
       const rawContextIds = Array.isArray(body.contextFileIds)
@@ -1507,263 +2131,44 @@ export function createAppServer(options = {}) {
         truncated: Boolean(d.truncated),
       }));
 
-      const id = `run-${Date.now()}-${++runSeq}`;
-      const outDir = resolve(runsDir, id);
-      const auditDir = resolve(outDir, mode);
-      const abortFile = resolve(outDir, 'user-abort.flag');
-      runStartPending = true;
-      let run;
       try {
-        await mkdir(auditDir, { recursive: true });
-        run = createRunRecord({
-          id,
+        const run = await startFreeformExecution({
+          idPrefix: 'run',
           kind: 'freeform',
-          status: 'running',
           goal,
           criterion,
-          harness: requestedHarness,
+          requestedHarness,
+          harness,
+          orchestratorTeam,
           mode,
-          monitor: mode === 'desktop' && Number.isInteger(monitor) && monitor >= 0 ? monitor : 0,
+          monitor,
           profile,
-          team: orchestratorTeam,
+          timeoutMs,
+          proportionalSteps,
+          unlimitedTime,
           virtualMemories,
-          referenceFiles,
-          outDir,
-          auditDir,
-          abortFile,
-        });
-      } finally {
-        runStartPending = false;
-      }
-
-      const childRuntimeEnv = {
-        ...runEnv,
-        ECHOFLOW_OWNER_PIDS: buildOwnerPids(),
-        ECHOFLOW_ABORT_FILE: abortFile,
-        ECHOFLOW_SESSION_MS: runEnv.ECHOFLOW_SESSION_MS || String(timeoutMs),
-        ECHOFLOW_MAX_STEPS: runEnv.ECHOFLOW_MAX_STEPS || String(proportionalSteps),
-      };
-
-      const cliArgs = [
-        HARNESS_RUN_SCRIPT,
-        '--harness', harness,
-        '--mode', mode,
-        '--goal', goal,
-        '--criterion', criterion,
-        '--out-dir', outDir,
-        '--audit-dir', auditDir,
-        '--timeout-ms', String(timeoutMs),
-      ];
-      if (adaptedPrompt) {
-        const adaptedFile = resolve(outDir, 'adapted-prompt.txt');
-        await writeFile(adaptedFile, adaptedPrompt, 'utf8');
-        cliArgs.push('--adapted-prompt-file', adaptedFile);
-      }
-      if (memoriesContext) {
-        const memoriesFile = resolve(outDir, 'memories.txt');
-        await writeFile(memoriesFile, memoriesContext, 'utf8');
-        cliArgs.push('--memories-file', memoriesFile);
-      }
-      if (referenceContext) {
-        const contextFile = resolve(outDir, 'reference-context.txt');
-        await writeFile(contextFile, referenceContext, 'utf8');
-        cliArgs.push('--context-file', contextFile);
-      }
-      if (mode === 'desktop') cliArgs.push('--monitor', String(run.monitor));
-      if (typeof body.fixtureUrl === 'string' && body.fixtureUrl.trim()) {
-        cliArgs.push('--fixture-url', body.fixtureUrl.trim());
-      }
-      if (profile) cliArgs.push('--profile', profile);
-      const allowExecutor = body.allowExecutor !== false && mode === 'desktop';
-      if (allowExecutor) cliArgs.push('--allow-executor');
-      if (virtualMemories) {
-        cliArgs.push('--virtual-memories');
-        childRuntimeEnv.ECHOFLOW_EMIT_PLAYBOOK_EVENTS = '1';
-      }
-
-      const finishRun = async (code, error, explicitStatus = null) => {
-        run.exitCode = code;
-        run.child = null;
-        if (error && !run.error) run.error = error;
-        await syncRunAudit(run).catch(() => {});
-        if (!run.stopRequested) {
-          run.status = explicitStatus || (code === 0 ? 'completed' : 'failed');
-          if (code !== 0 && !run.error) {
-            const reportRaw = await readFile(resolve(outDir, 'report.json'), 'utf8').catch(() => '');
-            if (reportRaw) {
-              try {
-                const rep = JSON.parse(reportRaw);
-                if (Array.isArray(rep?.episodes) && !run.episodes) run.episodes = rep.episodes;
-                if (Array.isArray(rep?.agentNotes) && !run.agentNotes) run.agentNotes = rep.agentNotes;
-                if (rep?.error) run.error = String(rep.error);
-                else if (rep?.timedOut) {
-                  run.error = timeoutMs > 0
-                    ? `Tempo limite de ${Math.round(timeoutMs / 60000)} min excedido (timedOut).`
-                    : 'Tempo limite excedido (timedOut).';
-                }
-              } catch {}
-            }
-            if (!run.error) {
-              run.error = `Harness encerrou com código ${code}`;
-            }
-          }
-          run.finishedAt = run.finishedAt ?? new Date().toISOString();
-          broadcast(run, 'status', serializeRun(run));
-          broadcast(run, 'done', serializeRun(run));
-          triggerAutoLearn(run);
-        }
-        stopAuditWatcherIfIdle(run);
-      };
-
-      const pushRunLog = (stream, chunk) => {
-        const text = String(chunk);
-        const entry = { timestamp: new Date().toISOString(), stream, text };
-        run.logs.push(entry);
-        if (run.logs.length > 200) run.logs.shift();
-        broadcast(run, 'output', entry);
-      };
-
-      if (isOrchestratedInProcess || isDirectFast) {
-        const controller = new AbortController();
-        run.abortController = controller;
-        ensureAuditWatcher(run);
-        const usesCustomOrchestrator = isOrchestratedInProcess && Boolean(options.runOrchestrated);
-        const usesCustomFast = isDirectFast && Boolean(options.runFast);
-        const desktop = (usesCustomOrchestrator || usesCustomFast)
-          ? undefined
-          : new DesktopSession(
-              undefined,
-              undefined,
-              {
-                steps: unlimitedTime ? Number.POSITIVE_INFINITY : proportionalSteps,
-                sessionMs: unlimitedTime ? Number.POSITIVE_INFINITY : timeoutMs,
-                requestMs: 55_000,
-              },
-              auditDir,
-              isOrchestratedInProcess ? 'orchestrator' : `fast-${harness}`,
-              undefined,
-              childRuntimeEnv,
-            );
-        const runner = isOrchestratedInProcess ? runOrchestratedFn : runFastFn;
-        run.localPromise = runner({
-          goal,
-          criterion,
+          allowExecutor: body.allowExecutor !== false && mode === 'desktop',
+          fixtureUrl: typeof body.fixtureUrl === 'string' ? body.fixtureUrl.trim() : '',
           adaptedPrompt,
-          stepsPlan: Array.isArray(body.stepsPlan) ? body.stepsPlan : [],
+          stepsPlan,
           memoriesContext,
           referenceContext,
-          virtualMemories,
-          ...(isOrchestratedInProcess ? {
-            team: orchestratorTeam,
-            toolsDir,
-            acpHost: orchestratorTeam?.escalator?.engine === 'agy' || orchestratorTeam?.judge?.engine === 'agy' ? sharedAcpHost() : null,
-            onRole: info => {
-              run.activeRole = info;
-              broadcast(run, 'role', info);
-            },
-          } : {
-            motor: harness,
-          }),
-          timeoutMs,
-          maxSteps: unlimitedTime ? 0 : Math.max(40, Math.min(200, Math.round((timeoutMs / 60_000) * 4))),
-          profile: profile ?? 'balanced',
-          monitor: run.monitor,
-          env: childRuntimeEnv,
-          signal: controller.signal,
-          ...(desktop ? { desktop } : {}),
-          log: evt => {
-            if ((evt?.type === 'virtual-memories' || evt?.type === 'virtual-research') && evt.playbook) {
-              applyRunPlaybook(run, evt.playbook, evt.type === 'virtual-research' ? evt.query : null);
-            }
-            pushRunLog('stdout', JSON.stringify(evt) + '\n');
-          },
-        }).then(async result => {
-          pushRunLog('stdout', JSON.stringify(result) + '\n');
-          const ok = result?.status === 'completed';
-          const explicitStatus = result?.status === 'unverified' ? 'unverified' : null;
-          const errMsg = ok ? null : (result?.summary || `Motor ${harness} encerrou com status: ${result?.status ?? 'failed'}`);
-          await finishRun(ok ? 0 : 1, errMsg, explicitStatus);
-        }, async err => {
-          const msg = String(err?.message ?? err);
-          pushRunLog('stderr', msg + '\n');
-          await finishRun(1, msg);
+          referenceFiles,
+          runEnv,
         });
         return sendJson(res, 201, { run: serializeRun(run) });
-      }
-
-      if (host) {
-        // In-process so the ACP process stays warm across runs (same args as the CLI path).
-        const warm = host.running;
-        acpRunSeq += 1;
-        const acpServerName = acpRunSeq === 1 ? ACP_SERVER_NAME : `${ACP_SERVER_NAME}-${acpRunSeq}`;
-        run.acp = { warm, serverName: acpServerName };
-        ensureAuditWatcher(run);
-        run.acpPromise = runHarnessGoalFn({
-          harness, mode, goal, criterion, adaptedPrompt, memoriesContext, referenceContext, timeoutMs, outDir, auditDir,
-          env: {
-            ECHOFLOW_OWNER_PIDS: childRuntimeEnv.ECHOFLOW_OWNER_PIDS,
-            ECHOFLOW_ABORT_FILE: abortFile,
-          },
-          ...(mode === 'desktop' ? { monitor: run.monitor } : {}),
-          ...(typeof body.fixtureUrl === 'string' && body.fixtureUrl.trim() ? { fixtureUrl: body.fixtureUrl.trim() } : {}),
-          ...(profile ? { profile } : {}),
-          ...(allowExecutor ? { allowExecutor: true } : { allowExecutor: false }),
-          ...(virtualMemories ? { virtualMemories: true } : {}),
-          onPlaybook: pb => applyRunPlaybook(run, pb),
-          acpHost: host,
-          acpServerName,
-        }).then(async report => {
-          run.acp = { warm, ...(report.acp ?? {}) };
-          pushRunLog('stdout', JSON.stringify(report) + '\n');
-          if (report.error && !report.acp?.sessionId && acpHost === host) {
-            acpHost = null;
-            await host.close?.().catch(() => {});
-          }
-          const failed = report.error || report.timedOut || (report.exitCode !== 0 && report.exitCode !== null);
-          await finishRun(failed ? (report.exitCode || 1) : 0, report.error ?? null);
-        }, async err => {
-          if (acpHost === host) {
-            acpHost = null;
-            await host.close?.().catch(() => {});
-          }
-          await finishRun(1, String(err?.message ?? err));
-        });
-        return sendJson(res, 201, { run: serializeRun(run) });
-      }
-
-      const child = spawn(process.execPath, cliArgs, {
-        cwd: REPO_ROOT,
-        env: childRuntimeEnv,
-        detached: process.platform !== 'win32',
-        stdio: ['ignore', 'pipe', 'pipe'],
-        windowsHide: true,
-      });
-      run.child = child;
-      ensureAuditWatcher(run);
-
-      let cliStdoutLineBuf = '';
-      child.stdout.on('data', chunk => {
-        pushRunLog('stdout', chunk);
-        if (!virtualMemories) return;
-        cliStdoutLineBuf += String(chunk);
-        const lines = cliStdoutLineBuf.split('\n');
-        cliStdoutLineBuf = lines.pop() ?? '';
-        for (const ln of lines) {
-          const t = ln.trim();
-          if (!t.startsWith('{') || !t.includes('__echoflowPlaybook')) continue;
-          try {
-            const parsed = JSON.parse(t);
-            if (parsed?.__echoflowPlaybook) applyRunPlaybook(run, parsed.__echoflowPlaybook);
-          } catch {}
+      } catch (err) {
+        if (err?.statusCode === 409) {
+          return sendJson(res, 409, {
+            error: err.message,
+            ...(err.activeRunId ? { activeRunId: err.activeRunId } : {}),
+          });
         }
-      });
-      child.stderr.on('data', chunk => pushRunLog('stderr', chunk));
-      child.on('error', err => {
-        run.error = String(err?.message ?? err);
-      });
-      child.on('close', code => finishRun(code));
-
-      return sendJson(res, 201, { run: serializeRun(run) });
+        if (err?.statusCode) {
+          return sendJson(res, err.statusCode, { error: err.message });
+        }
+        throw err;
+      }
     }
 
     // /api/runs/:id/*
@@ -2047,6 +2452,17 @@ export function createAppServer(options = {}) {
         return;
       }
 
+      if ((req.method === 'GET' || req.method === 'HEAD') && sub === 'video') {
+        const { id, task } = await loadSavedTask(taskId);
+        if (!isAdaptiveVideoTask(task)) {
+          return sendText(res, 404, 'Task has no video recording');
+        }
+        const videoFile = basename(task.video.filename);
+        const videoPath = resolve(tasksDir, `${id}.assets`, videoFile);
+        const contentType = task.video.mimeType || videoMimeTypeForExt(extname(videoFile));
+        return await sendFileWithRange(req, res, videoPath, contentType);
+      }
+
       if (req.method === 'POST' && sub === 'repair') {
         const { id, taskPath, task } = await loadSavedTask(taskId);
         const assetsDir = resolve(tasksDir, `${id}.assets`);
@@ -2078,6 +2494,108 @@ export function createAppServer(options = {}) {
         if (body.confirmed !== true) {
           return sendJson(res, 400, { error: 'É obrigatório revisar o preview e confirmar antes de reexecutar.' });
         }
+        const { id, taskPath, task } = await loadSavedTask(taskId);
+
+        if (isAdaptiveVideoTask(task)) {
+          const runEnv = effectiveEnv();
+          const requestedHarness = ['claude', 'codex', 'agy', 'local', 'anthropic', 'openai', 'orchestrator'].includes(body.harness)
+            ? body.harness
+            : (await resolveAnalysisEngine(task.analysis?.engine) || 'codex');
+          let orchestratorTeam = null;
+          let harness = requestedHarness;
+          if (requestedHarness === 'orchestrator') {
+            const pf = await getPreflightCached({ refresh: false }).catch(() => null);
+            orchestratorTeam = buildOrchestratorTeam(pf ?? {}, { mode: task.tool || 'desktop', env: runEnv });
+            if (!orchestratorTeam.ready) {
+              return sendJson(res, 400, { error: 'Nenhum motor de IA pronto para o Orquestrador.' });
+            }
+            if (!orchestratorTeam.supportsInProcess || task.tool !== 'desktop') {
+              harness = orchestratorTeam.harnessFallback;
+            }
+          }
+          const rawProfile = body.profile === undefined || body.profile === null || body.profile === '' ? 'balanced' : body.profile;
+          const profile = rawProfile === 'auto' ? resolveAutoProfile(task.goal, task.tool) : rawProfile;
+          if (profile !== null && !PROFILE_NAMES.includes(profile)) {
+            return sendJson(res, 400, { error: `Perfil inválido. Use ${PROFILE_NAMES.join(', ')} ou auto.` });
+          }
+          const monitor = Number.isInteger(body.monitor) ? body.monitor : (Number.parseInt(String(body.monitor ?? '0'), 10) || 0);
+          const rawTimeout = body.timeoutMs;
+          const parsedTimeout = rawTimeout === undefined || rawTimeout === null || rawTimeout === '' ? 1_800_000 : Number.parseInt(String(rawTimeout), 10);
+          const unlimitedTime = Number.isFinite(parsedTimeout) && parsedTimeout === 0;
+          const timeoutMs = unlimitedTime
+            ? 0
+            : (Number.isFinite(parsedTimeout) ? Math.max(60_000, Math.min(7_200_000, parsedTimeout)) : 1_800_000);
+          const proportionalSteps = unlimitedTime ? 0 : Math.max(100, Math.round((timeoutMs / 60_000) * 20));
+          const extraInstructions = typeof body.extraInstructions === 'string' ? body.extraInstructions.trim() : '';
+          const adaptiveSpec = buildAdaptiveExecutionPrompt(task, { extraInstructions });
+
+          const extraDocs = resolveContextFiles(Array.isArray(body.contextFileIds) ? body.contextFileIds : []);
+          const extraContext = extraDocs.length > 0 ? formatReferenceDocumentsForPrompt(extraDocs, { maxChars: 16_000 }) : '';
+          const combinedRefContext = [adaptiveSpec.referenceContext, extraContext].filter(Boolean).join('\n\n').slice(0, MAX_TOTAL_CONTEXT_CHARS);
+
+          try {
+            const run = await startFreeformExecution({
+              idPrefix: 'adaptive',
+              kind: 'adaptive-replay',
+              taskId: id,
+              goal: adaptiveSpec.goal,
+              criterion: adaptiveSpec.criterion,
+              requestedHarness,
+              harness,
+              orchestratorTeam,
+              mode: task.tool || 'desktop',
+              monitor,
+              profile,
+              timeoutMs,
+              proportionalSteps,
+              unlimitedTime,
+              virtualMemories: body.virtualMemories === true,
+              allowExecutor: body.allowExecutor !== false && (task.tool || 'desktop') === 'desktop',
+              adaptedPrompt: adaptiveSpec.adaptedPrompt,
+              stepsPlan: adaptiveSpec.stepsPlan,
+              referenceContext: combinedRefContext,
+              referenceFiles: [
+                {
+                  id: `task-video-${id}`,
+                  filename: task.video?.originalFilename || task.video?.filename || 'video',
+                  kind: 'video',
+                  extractedChars: combinedRefContext.length,
+                },
+                ...extraDocs.map(d => ({
+                  id: d.id,
+                  filename: d.filename,
+                  kind: d.kind,
+                  extractedChars: d.extractedChars,
+                  pageCount: d.pageCount ?? null,
+                  truncated: Boolean(d.truncated),
+                })),
+              ],
+              runEnv,
+            });
+            task.history.push({
+              timestamp: new Date().toISOString(),
+              event: 'adaptive-replay-started',
+              harness: requestedHarness,
+              ...(extraInstructions ? { note: extraInstructions.slice(0, 200) } : {}),
+            });
+            const tmpTaskPath = `${taskPath}.tmp-${process.pid}-${Date.now()}`;
+            await writeFile(tmpTaskPath, JSON.stringify(task, null, 2) + '\n', 'utf8');
+            await rename(tmpTaskPath, taskPath);
+            return sendJson(res, 202, { run: serializeRun(run) });
+          } catch (err) {
+            if (err?.statusCode === 409) {
+              return sendJson(res, 409, {
+                error: err.message,
+                ...(err.activeRunId ? { activeRunId: err.activeRunId } : {}),
+              });
+            }
+            if (err?.statusCode) {
+              return sendJson(res, err.statusCode, { error: err.message });
+            }
+            throw err;
+          }
+        }
+
         let fallback;
         if (body.fallback !== undefined && body.fallback !== null && body.fallback !== '') {
           if (!SUPPORTED_FALLBACK_HARNESSES.includes(body.fallback)) {
@@ -2087,7 +2605,6 @@ export function createAppServer(options = {}) {
           }
           fallback = body.fallback;
         }
-        const { id, taskPath, task } = await loadSavedTask(taskId);
         const verification = inspectTaskVerification(task);
         const allowUnverified = body.allowUnverified === true;
         if (task.tool === 'desktop' && !verification.canReplayStrict && !allowUnverified) {
@@ -2101,6 +2618,9 @@ export function createAppServer(options = {}) {
           if (binErr) return sendJson(res, 400, { error: binErr });
         }
 
+        if (screenRecorder.getStatus().recording) {
+          return sendJson(res, 409, { error: 'Há uma gravação de tela ativa. Pare-a antes de reexecutar uma tarefa.' });
+        }
         const existingActive = [...runs.values()].find(r => r.status === 'running');
         if (runStartPending || existingActive) {
           return sendJson(res, 409, {
@@ -2201,7 +2721,135 @@ export function createAppServer(options = {}) {
       }
     }
 
-    // Ephemeral session reference documents (.md, .pdf, .txt)
+    // Screen Recorder endpoints (built-in REC -> video + adaptive task)
+    if (req.method === 'GET' && pathname === '/api/recorder/status') {
+      const capabilities = await screenRecorder.probeCapabilities();
+      return sendJson(res, 200, { ...screenRecorder.getStatus(), capabilities });
+    }
+    if (req.method === 'POST' && pathname === '/api/recorder/start') {
+      const existingActive = [...runs.values()].find(r => r.status === 'running');
+      if (runStartPending || existingActive) {
+        return sendJson(res, 409, {
+          error: 'Há uma execução ativa do agente. Pare a execução antes de gravar a tela.',
+          ...(existingActive ? { activeRunId: existingActive.id } : {}),
+        });
+      }
+      const body = await readJsonBody(req);
+      const recording = await screenRecorder.start({
+        monitor: Number.isInteger(body.monitor) ? body.monitor : (Number.parseInt(String(body.monitor ?? '0'), 10) || 0),
+        audio: body.audio !== false,
+        fps: body.fps,
+        taskName: typeof body.taskName === 'string' ? body.taskName : '',
+        extraGoal: typeof body.extraGoal === 'string' ? body.extraGoal : '',
+        autoSaveTask: body.autoSaveTask !== false,
+        harness: typeof body.harness === 'string' ? body.harness : '',
+      });
+      return sendJson(res, 201, { recording });
+    }
+    if (req.method === 'POST' && pathname === '/api/recorder/stop') {
+      const body = await readJsonBody(req);
+      const stopped = await screenRecorder.stop();
+      const autoSaveTask = body.autoSaveTask !== undefined ? body.autoSaveTask !== false : stopped.autoSaveTask !== false;
+      const taskName = (typeof body.taskName === 'string' && body.taskName.trim()) ? body.taskName.trim() : stopped.taskName;
+      const extraGoal = (typeof body.extraGoal === 'string' && body.extraGoal.trim()) ? body.extraGoal.trim() : stopped.extraGoal;
+      const harness = (typeof body.harness === 'string' && body.harness.trim()) ? body.harness.trim() : stopped.harness;
+      const ext = `.${stopped.format || 'mp4'}`;
+      const baseFilename = taskName ? `${slugify(taskName)}${ext}` : `gravacao-${Date.now()}${ext}`;
+
+      try {
+        const doc = await ingestVideoIntoContext({
+          sourcePath: stopped.outputPath,
+          moveSource: true,
+          originalFilename: baseFilename,
+          sizeBytes: stopped.sizeBytes,
+          userGoal: extraGoal,
+          recorded: true,
+          harness,
+          runEnv: effectiveEnv(),
+        });
+        let savedTask = null;
+        let preview = null;
+        if (autoSaveTask && doc.adaptiveSteps?.length > 0) {
+          savedTask = await saveAdaptiveVideoTask({
+            tasksDir,
+            taskName,
+            sourceVideoPath: doc.videoPath,
+            sourceAssetsDir: doc.assetsDir,
+            analysisResult: doc,
+            goalOverride: extraGoal,
+            source: 'recorded',
+          });
+          preview = await buildTaskPreview(savedTask.id);
+        }
+        return sendJson(res, 200, {
+          recording: stopped,
+          file: serializeContextFile(doc, { includeText: false }),
+          noTaskSteps: !doc.adaptiveSteps?.length,
+          savedTask: savedTask ? { id: savedTask.id, name: savedTask.task.name, goal: savedTask.task.goal } : null,
+          preview,
+        });
+      } finally {
+        if (stopped.dir) {
+          await rm(stopped.dir, { recursive: true, force: true }).catch(() => {});
+        }
+      }
+    }
+    if (req.method === 'POST' && pathname === '/api/recorder/cancel') {
+      const resCancel = await screenRecorder.cancel();
+      return sendJson(res, 200, resCancel);
+    }
+    if (req.method === 'POST' && pathname === '/api/recordings/import') {
+      const headerName = typeof req.headers['x-echoflow-filename'] === 'string' ? req.headers['x-echoflow-filename'] : '';
+      const rawName = headerName || urlObj.searchParams.get('filename') || `gravacao-${Date.now()}.webm`;
+      let filename = rawName;
+      try { filename = decodeURIComponent(rawName); } catch {}
+      const cleanName = sanitizeVideoFilename(filename);
+      const ext = extname(cleanName).toLowerCase() || '.webm';
+      const taskName = urlObj.searchParams.get('taskName') ?? '';
+      const extraGoal = urlObj.searchParams.get('goal') ?? '';
+      const harness = urlObj.searchParams.get('harness') ?? '';
+      const autoSaveTask = urlObj.searchParams.get('autoSaveTask') !== '0';
+
+      const tempDir = resolve(contextVideosDir, `import-${Date.now()}-${randomBytes(4).toString('hex')}`);
+      const tempVideo = resolve(tempDir, `upload${ext}`);
+      try {
+        const sizeBytes = await streamBodyToFile(req, tempVideo, MAX_VIDEO_UPLOAD_BYTES);
+        const doc = await ingestVideoIntoContext({
+          sourcePath: tempVideo,
+          moveSource: true,
+          originalFilename: cleanName,
+          sizeBytes,
+          userGoal: extraGoal,
+          recorded: true,
+          harness,
+          runEnv: effectiveEnv(),
+        });
+        let savedTask = null;
+        let preview = null;
+        if (autoSaveTask && doc.adaptiveSteps?.length > 0) {
+          savedTask = await saveAdaptiveVideoTask({
+            tasksDir,
+            taskName,
+            sourceVideoPath: doc.videoPath,
+            sourceAssetsDir: doc.assetsDir,
+            analysisResult: doc,
+            goalOverride: extraGoal,
+            source: 'recorded',
+          });
+          preview = await buildTaskPreview(savedTask.id);
+        }
+        return sendJson(res, 201, {
+          file: serializeContextFile(doc, { includeText: false }),
+          noTaskSteps: !doc.adaptiveSteps?.length,
+          savedTask: savedTask ? { id: savedTask.id, name: savedTask.task.name, goal: savedTask.task.goal } : null,
+          preview,
+        });
+      } finally {
+        await rm(tempDir, { recursive: true, force: true }).catch(() => {});
+      }
+    }
+
+    // Ephemeral session reference documents (.md, .pdf, .txt) and videos (.mp4, .mkv, .mov, .webm, etc.)
     if (req.method === 'GET' && pathname === '/api/context-files') {
       return sendJson(res, 200, {
         files: [...contextFiles.values()].map(doc => serializeContextFile(doc)),
@@ -2214,15 +2862,7 @@ export function createAppServer(options = {}) {
       let buffer = null;
       let text = undefined;
 
-      if (contentType.includes('application/json')) {
-        const body = await readJsonBody(req, Math.ceil(MAX_UPLOAD_BYTES * 1.4) + 65536);
-        filename = typeof body.filename === 'string' ? body.filename : '';
-        if (typeof body.contentBase64 === 'string') {
-          buffer = Buffer.from(body.contentBase64, 'base64');
-        } else if (typeof body.text === 'string') {
-          text = body.text;
-        }
-      } else {
+      if (!contentType.includes('application/json')) {
         const headerName = typeof req.headers['x-echoflow-filename'] === 'string'
           ? req.headers['x-echoflow-filename']
           : '';
@@ -2235,7 +2875,56 @@ export function createAppServer(options = {}) {
             filename = rawName;
           }
         }
+        if (isSupportedVideoFilename(filename)) {
+          if (parseOnly) {
+            return sendJson(res, 400, { error: 'Importação direta em Memórias aceita apenas .md, .pdf ou .txt.' });
+          }
+          const cleanName = sanitizeVideoFilename(filename);
+          const ext = extname(cleanName).toLowerCase();
+          const docId = `ctx-${Date.now()}-${randomBytes(4).toString('hex')}`;
+          const assetsDir = resolve(contextVideosDir, docId);
+          const storedVideoPath = resolve(assetsDir, `source${ext}`);
+          const userGoal = urlObj.searchParams.get('goal') ?? '';
+          const harness = urlObj.searchParams.get('harness') ?? '';
+          try {
+            const sizeBytes = await streamBodyToFile(req, storedVideoPath, MAX_VIDEO_UPLOAD_BYTES);
+            const engine = await resolveAnalysisEngine(harness);
+            const analyzed = await analyzeVideoFn({
+              videoPath: storedVideoPath,
+              originalFilename: cleanName,
+              sizeBytes,
+              assetsDir,
+              userGoal,
+              engine,
+              env: effectiveEnv(),
+              toolsDir,
+              acpHost: engine === 'agy' ? sharedAcpHost() : null,
+              ...(runVisionTurnFn ? { runVisionTurnFn } : {}),
+              ...(options.videoExecFile ? { execFileFn: options.videoExecFile } : {}),
+            });
+            const doc = {
+              id: docId,
+              uploadedAt: new Date().toISOString(),
+              videoPath: storedVideoPath,
+              assetsDir,
+              ...analyzed,
+            };
+            await registerContextDoc(doc);
+            return sendJson(res, 201, { file: serializeContextFile(doc) });
+          } catch (err) {
+            await rm(assetsDir, { recursive: true, force: true }).catch(() => {});
+            throw err;
+          }
+        }
         buffer = await readRawBody(req, MAX_UPLOAD_BYTES);
+      } else {
+        const body = await readJsonBody(req, Math.ceil(MAX_UPLOAD_BYTES * 1.4) + 65536);
+        filename = typeof body.filename === 'string' ? body.filename : '';
+        if (typeof body.contentBase64 === 'string') {
+          buffer = Buffer.from(body.contentBase64, 'base64');
+        } else if (typeof body.text === 'string') {
+          text = body.text;
+        }
       }
 
       const parsed = await parseReferenceDocument({
@@ -2260,13 +2949,66 @@ export function createAppServer(options = {}) {
         ...parsed,
         uploadedAt: new Date().toISOString(),
       };
-      while (contextFiles.size >= 40) {
-        const oldestKey = contextFiles.keys().next().value;
-        if (oldestKey === undefined) break;
-        contextFiles.delete(oldestKey);
-      }
-      contextFiles.set(doc.id, doc);
+      await registerContextDoc(doc);
       return sendJson(res, 201, { file: serializeContextFile(doc) });
+    }
+    const contextFileSubMatch = pathname.match(/^\/api\/context-files\/([^/]+)\/(.+)$/);
+    if (contextFileSubMatch) {
+      const fileId = decodeURIComponent(contextFileSubMatch[1]);
+      const subPath = contextFileSubMatch[2];
+      const doc = contextFiles.get(fileId);
+      if (!doc) return sendJson(res, 404, { error: 'Arquivo de referência não encontrado.' });
+
+      if ((req.method === 'GET' || req.method === 'HEAD') && subPath === 'video') {
+        if (doc.kind !== 'video' || !doc.videoPath) {
+          return sendText(res, 404, 'Not a video document');
+        }
+        return await sendFileWithRange(req, res, doc.videoPath, doc.video?.mimeType || videoMimeTypeForExt(doc.ext));
+      }
+
+      const assetMatch = subPath.match(/^assets\/([^/]+)$/);
+      if (req.method === 'GET' && assetMatch) {
+        if (doc.kind !== 'video' || !doc.assetsDir) {
+          return sendText(res, 404, 'Asset not found');
+        }
+        const assetFile = decodeURIComponent(assetMatch[1]);
+        const ctype = imageContentType(assetFile);
+        if (basename(assetFile) !== assetFile || !ctype) {
+          return sendText(res, 400, 'Invalid asset path');
+        }
+        const target = resolve(doc.assetsDir, assetFile);
+        const bytes = await readFile(target).catch(err => (err.code === 'ENOENT' ? null : Promise.reject(err)));
+        if (!bytes) return sendText(res, 404, 'Asset not found');
+        res.writeHead(200, {
+          'Content-Type': ctype,
+          'Content-Length': bytes.length,
+          'X-Content-Type-Options': 'nosniff',
+          'X-Frame-Options': 'DENY',
+          'Referrer-Policy': 'no-referrer',
+          'Cache-Control': 'no-store',
+        });
+        res.end(bytes);
+        return;
+      }
+
+      if (req.method === 'POST' && subPath === 'save-task') {
+        if (doc.kind !== 'video' || !doc.videoPath) {
+          return sendJson(res, 400, { error: 'Apenas vídeos podem ser salvos diretamente como tarefa adaptativa.' });
+        }
+        const body = await readJsonBody(req);
+        const saved = await saveAdaptiveVideoTask({
+          tasksDir,
+          taskName: typeof body.name === 'string' ? body.name : '',
+          sourceVideoPath: doc.videoPath,
+          sourceAssetsDir: doc.assetsDir,
+          analysisResult: doc,
+          goalOverride: typeof body.goal === 'string' ? body.goal : '',
+          criterionOverride: typeof body.criterion === 'string' ? body.criterion : '',
+          source: 'upload',
+        });
+        const preview = await buildTaskPreview(saved.id);
+        return sendJson(res, 201, { id: saved.id, task: saved.task, preview });
+      }
     }
     const contextFileMatch = pathname.match(/^\/api\/context-files\/([^/]+)$/);
     if (contextFileMatch) {
@@ -2277,7 +3019,9 @@ export function createAppServer(options = {}) {
         return sendJson(res, 200, { file: serializeContextFile(doc, { includeText: true }) });
       }
       if (req.method === 'DELETE') {
+        const doc = contextFiles.get(fileId);
         contextFiles.delete(fileId);
+        await cleanupContextDoc(doc);
         return sendJson(res, 200, { ok: true, id: fileId });
       }
     }
@@ -2373,7 +3117,12 @@ export function createAppServer(options = {}) {
         }
         run.clients.clear();
       }
+      const docsToClean = [...contextFiles.values()];
       contextFiles.clear();
+      cleanupWaits.push(screenRecorder.close().catch(() => {}));
+      for (const doc of docsToClean) {
+        if (doc?.assetsDir) cleanupWaits.push(cleanupContextDoc(doc));
+      }
       if (acpHost) {
         acpHost.cancelAll();
         const host = acpHost;

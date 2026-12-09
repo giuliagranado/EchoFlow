@@ -23,6 +23,18 @@ const state = {
   previewTask: null,
   elapsedTimer: null,
   savedRun: null,
+  recorder: {
+    active: false,
+    processing: false,
+    startedAtMs: 0,
+    timerId: null,
+    capabilities: null,
+    mode: null, // 'native' | 'browser'
+    mediaRecorder: null,
+    mediaStream: null,
+    chunks: [],
+    meta: null,
+  },
 };
 
 const BASE_TITLE = document.title;
@@ -47,10 +59,14 @@ const els = {
   installCodexBtn: document.getElementById('install-codex-btn'),
   loginCodexBtn: document.getElementById('login-codex-btn'),
   enableGlobalSpaceBtn: document.getElementById('enable-global-space-btn'),
+  resetPermissionsBtn: document.getElementById('reset-permissions-btn'),
+  resetPermissionsInlineBtn: document.getElementById('reset-permissions-inline-btn'),
   aiAssistSetupBtn: document.getElementById('ai-assist-setup-btn'),
   aiSetupPanel: document.getElementById('ai-setup-panel'),
   installChromiumBtn: document.getElementById('install-chromium-btn'),
   memoriesToggleBtn: document.getElementById('memories-toggle-btn'),
+  topRecBtn: document.getElementById('top-rec-btn'),
+  topRecLabel: document.getElementById('top-rec-label'),
   preflightInstallStatus: document.getElementById('preflight-install-status'),
   preflightInstallOutput: document.getElementById('preflight-install-output'),
   preflightConfigForm: document.getElementById('preflight-config-form'),
@@ -75,8 +91,24 @@ const els = {
   contextDropzone: document.getElementById('context-dropzone'),
   contextFileInput: document.getElementById('context-file-input'),
   contextFilePickBtn: document.getElementById('context-file-pick-btn'),
+  recordScreenBtn: document.getElementById('record-screen-btn'),
   contextFilesStatus: document.getElementById('context-files-status'),
   contextFilesList: document.getElementById('context-files-list'),
+  recorderPanel: document.getElementById('recorder-panel'),
+  recorderSetupView: document.getElementById('recorder-setup-view'),
+  recorderActiveView: document.getElementById('recorder-active-view'),
+  recorderProcessingView: document.getElementById('recorder-processing-view'),
+  recTaskName: document.getElementById('rec-task-name'),
+  recAudioCheckbox: document.getElementById('rec-audio-checkbox'),
+  recAutosaveCheckbox: document.getElementById('rec-autosave-checkbox'),
+  recStartBtn: document.getElementById('rec-start-btn'),
+  recCancelSetupBtn: document.getElementById('rec-cancel-setup-btn'),
+  recActiveLabel: document.getElementById('rec-active-label'),
+  recTimer: document.getElementById('rec-timer'),
+  recBackendNote: document.getElementById('rec-backend-note'),
+  recStopBtn: document.getElementById('rec-stop-btn'),
+  recDiscardBtn: document.getElementById('rec-discard-btn'),
+  recProcessingText: document.getElementById('rec-processing-text'),
   examples: [...document.querySelectorAll('[data-example]')],
   harnessSelect: document.getElementById('harness-select'),
   profileSelect: document.getElementById('profile-select'),
@@ -177,6 +209,7 @@ const els = {
   memoriesList: document.getElementById('memories-list'),
 
   // Screen 4: Saved tasks
+  savedRecBtn: document.getElementById('saved-rec-btn'),
   refreshTasksBtn: document.getElementById('refresh-tasks-btn'),
   savedTasksList: document.getElementById('saved-tasks-list'),
 
@@ -189,8 +222,23 @@ const els = {
   previewVerificationBanner: document.getElementById('preview-verification-banner'),
   previewVerificationText: document.getElementById('preview-verification-text'),
   previewRepairBtn: document.getElementById('preview-repair-btn'),
+  previewVideoPanel: document.getElementById('preview-video-panel'),
+  previewVideoPlayer: document.getElementById('preview-video-player'),
+  previewVideoMeta: document.getElementById('preview-video-meta'),
+  previewAdaptiveRulesBox: document.getElementById('preview-adaptive-rules-box'),
+  previewAdaptiveRulesList: document.getElementById('preview-adaptive-rules-list'),
+  previewTranscriptBox: document.getElementById('preview-transcript-box'),
+  previewTranscriptText: document.getElementById('preview-transcript-text'),
+  previewStoryboardDetails: document.getElementById('preview-storyboard-details'),
+  previewStoryboardImg: document.getElementById('preview-storyboard-img'),
   previewStepsList: document.getElementById('preview-steps-list'),
   previewControls: document.getElementById('preview-controls'),
+  previewFixedControls: document.getElementById('preview-fixed-controls'),
+  previewAdaptiveControls: document.getElementById('preview-adaptive-controls'),
+  adaptiveHarnessSelect: document.getElementById('adaptive-harness-select'),
+  adaptiveMonitorSelect: document.getElementById('adaptive-monitor-select'),
+  adaptiveProfileSelect: document.getElementById('adaptive-profile-select'),
+  adaptiveExtraInput: document.getElementById('adaptive-extra-input'),
   replayFallbackSelect: document.getElementById('replay-fallback-select'),
   previewAllowUnverifiedLabel: document.getElementById('preview-allow-unverified-label'),
   previewAllowUnverifiedCheckbox: document.getElementById('preview-allow-unverified-checkbox'),
@@ -303,6 +351,9 @@ function syncNavTabState(screenName) {
 }
 
 function setScreen(screenName, { focusHeading = false } = {}) {
+  if (state.screen === 'preview' && screenName !== 'preview') {
+    try { els.previewVideoPlayer?.pause(); } catch {}
+  }
   state.screen = screenName;
   syncNavTabState(screenName);
   for (const panel of els.screens) {
@@ -531,6 +582,19 @@ function renderPreflight(pf, { isInitial = false } = {}) {
     els.harnessSelect.value = pf.recommendedHarness;
   }
 
+  if (els.adaptiveHarnessSelect) {
+    const prevAdaptive = els.adaptiveHarnessSelect.value;
+    for (const srcOpt of opts) {
+      const dstOpt = [...els.adaptiveHarnessSelect.options].find(o => o.value === srcOpt.value);
+      if (dstOpt) dstOpt.textContent = srcOpt.textContent;
+    }
+    if (prevAdaptive && [...els.adaptiveHarnessSelect.options].some(o => o.value === prevAdaptive)) {
+      els.adaptiveHarnessSelect.value = prevAdaptive;
+    } else if (pf.recommendedHarness) {
+      els.adaptiveHarnessSelect.value = pf.recommendedHarness;
+    }
+  }
+
   const fbOpts = [...(els.replayFallbackSelect?.options ?? [])];
   const fbCodex = fbOpts.find(o => o.value === 'codex');
   const fbClaude = fbOpts.find(o => o.value === 'claude');
@@ -581,6 +645,9 @@ function renderPreflight(pf, { isInitial = false } = {}) {
   if (els.enableGlobalSpaceBtn) {
     els.enableGlobalSpaceBtn.hidden = !(pf.platform === 'linux' && pf.desktop && pf.desktop.globalSpaceReady === false);
   }
+  const isLinux = pf.platform === 'linux';
+  if (els.resetPermissionsBtn) els.resetPermissionsBtn.hidden = !isLinux;
+  if (els.resetPermissionsInlineBtn) els.resetPermissionsInlineBtn.hidden = !isLinux;
   if (els.aiAssistSetupBtn) {
     els.aiAssistSetupBtn.hidden = !pf.ready;
   }
@@ -640,6 +707,8 @@ function setPreflightBusy(busy) {
   els.installCodexBtn.disabled = busy;
   els.loginCodexBtn.disabled = busy;
   if (els.enableGlobalSpaceBtn) els.enableGlobalSpaceBtn.disabled = busy;
+  if (els.resetPermissionsBtn) els.resetPermissionsBtn.disabled = busy;
+  if (els.resetPermissionsInlineBtn) els.resetPermissionsInlineBtn.disabled = busy;
   if (els.aiAssistSetupBtn) els.aiAssistSetupBtn.disabled = busy;
   els.installChromiumBtn.disabled = busy;
 }
@@ -729,6 +798,25 @@ async function handleEnableGlobalSpace() {
     showToast(res.message || 'Parada global com Espaço ativada!');
   } catch (error) {
     els.preflightInstallStatus.textContent = `Falha: ${error.message}`;
+    showToast(error.message, true);
+  } finally {
+    setPreflightBusy(false);
+  }
+}
+
+async function handleResetPermissions() {
+  setPreflightBusy(true);
+  if (els.preflightInstallStatus) {
+    els.preflightInstallStatus.textContent = 'Limpando autorizações salvas de tela, mouse e teclado…';
+  }
+  try {
+    const res = await apiRequest('/api/preflight/reset-permissions', { method: 'POST', body: {} });
+    if (res.preflight) renderPreflight(res.preflight);
+    const msg = res.message || 'Permissões de tela reiniciadas.';
+    if (els.preflightInstallStatus) els.preflightInstallStatus.textContent = msg;
+    showToast(msg);
+  } catch (error) {
+    if (els.preflightInstallStatus) els.preflightInstallStatus.textContent = `Falha: ${error.message}`;
     showToast(error.message, true);
   } finally {
     setPreflightBusy(false);
@@ -842,6 +930,16 @@ async function loadMonitors({ probe = false } = {}) {
     if ([...els.monitorSelect.options].some(o => o.value === prev)) {
       els.monitorSelect.value = prev;
     }
+    if (els.adaptiveMonitorSelect) {
+      const prevAdaptiveMon = els.adaptiveMonitorSelect.value;
+      els.adaptiveMonitorSelect.textContent = '';
+      for (const opt of els.monitorSelect.options) {
+        els.adaptiveMonitorSelect.appendChild(opt.cloneNode(true));
+      }
+      if ([...els.adaptiveMonitorSelect.options].some(o => o.value === prevAdaptiveMon)) {
+        els.adaptiveMonitorSelect.value = prevAdaptiveMon;
+      }
+    }
     els.monitorHint.textContent = data.note
       ? data.note
       : monitorCountText(monitors.length);
@@ -895,12 +993,28 @@ function renderConfirmMemories(plan) {
 }
 
 const CONTEXT_DOC_EXT_RE = /\.(?:md|markdown|txt|pdf)$/i;
+const CONTEXT_VIDEO_EXT_RE = /\.(?:mp4|m4v|mov|webm|mkv|avi|wmv|flv|mpeg|mpg|ogv|ts|mts|m2ts|3gp|3g2)$/i;
 const MAX_CONTEXT_DOCS_CLIENT = 6;
 const MAX_CONTEXT_UPLOAD_BYTES = 10 * 1024 * 1024;
+const MAX_VIDEO_UPLOAD_BYTES_CLIENT = 250 * 1024 * 1024;
 const MAX_MEMORY_IMPORT_BYTES = 30500;
 
 function isSupportedDocFile(file) {
   return Boolean(file && typeof file.name === 'string' && CONTEXT_DOC_EXT_RE.test(file.name.trim()));
+}
+
+function isSupportedVideoFile(file) {
+  return Boolean(file && typeof file.name === 'string' && CONTEXT_VIDEO_EXT_RE.test(file.name.trim()));
+}
+
+function formatVideoClock(seconds) {
+  const total = Math.max(0, Math.round(Number(seconds) || 0));
+  const m = Math.floor(total / 60);
+  const s = total % 60;
+  const h = Math.floor(m / 60);
+  const mm = h > 0 ? String(m % 60).padStart(2, '0') : String(m).padStart(2, '0');
+  const ss = String(s).padStart(2, '0');
+  return h > 0 ? `${String(h).padStart(2, '0')}:${mm}:${ss}` : `${mm}:${ss}`;
 }
 
 function activeContextFileIds() {
@@ -929,11 +1043,15 @@ function trimUtf8ToBytes(text, maxBytes) {
   return { text: text.slice(0, low).trimEnd(), trimmed: true };
 }
 
-async function uploadRawContextDocument(file, { parseOnly = false } = {}) {
-  const query = parseOnly
-    ? `/api/context-files?parseOnly=1&filename=${encodeURIComponent(file.name)}`
-    : `/api/context-files?filename=${encodeURIComponent(file.name)}`;
-  const response = await fetch(withToken(query), {
+async function uploadRawContextDocument(file, { parseOnly = false, harness = '', goal = '' } = {}) {
+  const params = new URLSearchParams();
+  if (parseOnly) params.set('parseOnly', '1');
+  params.set('filename', file.name);
+  if (isSupportedVideoFile(file)) {
+    if (harness) params.set('harness', harness);
+    if (goal) params.set('goal', goal);
+  }
+  const response = await fetch(withToken(`/api/context-files?${params.toString()}`), {
     method: 'POST',
     headers: {
       'X-EchoFlow-Token': APP_TOKEN,
@@ -965,16 +1083,24 @@ function renderContextFilesList() {
 
     const badge = document.createElement('span');
     badge.className = 'context-file-badge';
-    badge.textContent = String(doc.kind || 'DOC').toUpperCase();
+    badge.textContent = doc.kind === 'video'
+      ? `VÍDEO · ${String(doc.ext || '').replace('.', '').toUpperCase() || 'MP4'}`
+      : String(doc.kind || 'DOC').toUpperCase();
 
     const name = document.createElement('span');
     name.className = 'context-file-name';
     name.textContent = doc.filename;
 
-    const metaBits = [
-      `${Number(doc.extractedChars ?? 0).toLocaleString('pt-BR')} chars`,
-      ...(doc.pageCount ? [`${doc.pageCount} pág.`] : []),
-    ];
+    const metaBits = doc.kind === 'video'
+      ? [
+          formatVideoClock(doc.video?.durationSec),
+          ...(doc.video?.width && doc.video?.height ? [`${doc.video.width}×${doc.video.height}`] : []),
+          `${doc.video?.keyframes?.length ?? doc.pageCount ?? 0} cenas`,
+        ]
+      : [
+          `${Number(doc.extractedChars ?? 0).toLocaleString('pt-BR')} chars`,
+          ...(doc.pageCount ? [`${doc.pageCount} pág.`] : []),
+        ];
     const meta = document.createElement('span');
     meta.className = 'context-file-meta';
     meta.textContent = metaBits.join(' · ');
@@ -992,17 +1118,49 @@ function renderContextFilesList() {
     const actions = document.createElement('div');
     actions.className = 'context-file-actions';
 
+    const previewWrap = document.createElement('div');
+    previewWrap.className = doc.kind === 'video' ? 'context-video-preview' : '';
+    previewWrap.hidden = true;
+
     const previewEl = document.createElement('pre');
     previewEl.className = 'context-file-preview';
-    previewEl.hidden = true;
+    previewWrap.appendChild(previewEl);
+
+    if (doc.kind === 'video') {
+      const saveTaskBtn = document.createElement('button');
+      saveTaskBtn.type = 'button';
+      saveTaskBtn.className = 'btn btn-ghost btn-sm';
+      saveTaskBtn.textContent = 'Salvar tarefa';
+      saveTaskBtn.addEventListener('click', async () => {
+        saveTaskBtn.disabled = true;
+        saveTaskBtn.textContent = 'Salvando…';
+        try {
+          const res = await apiRequest(`/api/context-files/${encodeURIComponent(doc.id)}/save-task`, {
+            method: 'POST',
+            body: { goal: els.goalInput?.value.trim() || '' },
+          });
+          await loadSavedTasks().catch(() => {});
+          saveTaskBtn.textContent = 'Salva ✓';
+          showToast(`Tarefa adaptativa "${res.task?.name || doc.filename}" salva em Tarefas salvas.`, false, {
+            label: 'Abrir',
+            onClick: () => openTaskPreview(res.id),
+          });
+        } catch (err) {
+          showToast(err.message, true);
+          saveTaskBtn.disabled = false;
+          saveTaskBtn.textContent = 'Salvar tarefa';
+        }
+      });
+      actions.appendChild(saveTaskBtn);
+    }
 
     const viewBtn = document.createElement('button');
     viewBtn.type = 'button';
     viewBtn.className = 'btn btn-ghost btn-sm';
     viewBtn.textContent = 'Ver';
     viewBtn.addEventListener('click', async () => {
-      if (!previewEl.hidden) {
-        previewEl.hidden = true;
+      if (!previewWrap.hidden) {
+        previewWrap.hidden = true;
         viewBtn.textContent = 'Ver';
         return;
       }
@@ -1021,8 +1179,16 @@ function renderContextFilesList() {
           viewBtn.disabled = false;
         }
       }
+      if (doc.kind === 'video' && doc.videoUrl && !previewWrap.querySelector('video')) {
+        const videoEl = document.createElement('video');
+        videoEl.className = 'context-video-player';
+        videoEl.controls = true;
+        videoEl.preload = 'metadata';
+        videoEl.src = withToken(doc.videoUrl);
+        previewWrap.prepend(videoEl);
+      }
       previewEl.textContent = doc.text || doc.preview || '';
-      previewEl.hidden = false;
+      previewWrap.hidden = false;
       viewBtn.textContent = 'Ocultar';
     });
 
@@ -1047,7 +1213,7 @@ function renderContextFilesList() {
 
     actions.append(viewBtn, delBtn);
     row.appendChild(actions);
-    li.append(row, previewEl);
+    li.append(row, previewWrap);
     els.contextFilesList.appendChild(li);
   }
 }
@@ -1058,33 +1224,47 @@ async function uploadContextFiles(fileList) {
 
   const valid = [];
   for (const file of files) {
-    if (!isSupportedDocFile(file)) {
-      showToast(`Formato não suportado (${file.name}). Use apenas .md, .pdf ou .txt.`, true);
+    const isDoc = isSupportedDocFile(file);
+    const isVideo = isSupportedVideoFile(file);
+    if (!isDoc && !isVideo) {
+      showToast(`Formato não suportado (${file.name}). Use .md, .pdf, .txt ou vídeo (.mp4, .mkv, .mov, .webm, .avi…).`, true);
       continue;
     }
-    if (file.size > MAX_CONTEXT_UPLOAD_BYTES) {
-      showToast(`${file.name} excede o limite de 10 MB.`, true);
+    const maxBytes = isVideo ? MAX_VIDEO_UPLOAD_BYTES_CLIENT : MAX_CONTEXT_UPLOAD_BYTES;
+    if (file.size > maxBytes) {
+      showToast(`${file.name} excede o limite de ${Math.round(maxBytes / (1024 * 1024))} MB.`, true);
       continue;
     }
     if (state.contextFiles.length + valid.length >= MAX_CONTEXT_DOCS_CLIENT) {
-      showToast(`Limite de ${MAX_CONTEXT_DOCS_CLIENT} arquivos de base por tarefa atingido.`, true);
+      showToast(`Limite de ${MAX_CONTEXT_DOCS_CLIENT} arquivos/vídeos de base por tarefa atingido.`, true);
       break;
     }
     valid.push(file);
   }
   if (valid.length === 0) return;
 
+  const hasVideo = valid.some(isSupportedVideoFile);
   if (els.contextFilePickBtn) els.contextFilePickBtn.disabled = true;
-  setContextFilesStatus(`Lendo ${valid.length} arquivo(s)…`);
+  setContextFilesStatus(
+    hasVideo
+      ? `Enviando e analisando vídeo (${valid.length} item(ns): extraindo cenas e etapas adaptativas)…`
+      : `Lendo ${valid.length} arquivo(s)…`,
+  );
 
   try {
+    const harness = els.harnessSelect?.value || '';
+    const goal = els.goalInput?.value.trim() || '';
     for (const file of valid) {
-      const uploaded = await uploadRawContextDocument(file, { parseOnly: false });
+      const uploaded = await uploadRawContextDocument(file, { parseOnly: false, harness, goal });
       state.contextFiles.push(uploaded);
       state.selectedContextFileIds.add(uploaded.id);
+      if (uploaded.kind === 'video' && uploaded.suggestedGoal && els.goalInput && !els.goalInput.value.trim()) {
+        els.goalInput.value = uploaded.suggestedGoal;
+        syncGoalField();
+      }
     }
     renderContextFilesList();
-    setContextFilesStatus(`${state.contextFiles.length} arquivo(s) anexado(s) para servir de base ao agente.`);
+    setContextFilesStatus(`${state.contextFiles.length} item(ns) de base anexado(s) para o agente.`);
   } catch (error) {
     setContextFilesStatus(error.message, true);
     showToast(error.message, true);
@@ -1113,15 +1293,17 @@ function renderConfirmContextFiles(plan) {
     chip.type = 'button';
     const active = state.selectedContextFileIds.has(doc.id);
     chip.className = `chip${active ? ' is-selected' : ''}`;
-    const pagesBit = doc.pageCount ? ` · ${doc.pageCount} pág.` : '';
-    chip.textContent = `${active ? '✓ ' : '+ '}${doc.filename} (${Number(doc.extractedChars ?? 0).toLocaleString('pt-BR')} chars${pagesBit})`;
+    const metaBit = doc.kind === 'video'
+      ? `${formatVideoClock(doc.video?.durationSec ?? doc.videoMeta?.durationSec ?? 0)} · ${doc.pageCount ?? doc.videoMeta?.keyframesCount ?? 0} cenas`
+      : `${Number(doc.extractedChars ?? 0).toLocaleString('pt-BR')} chars${doc.pageCount ? ` · ${doc.pageCount} pág.` : ''}`;
+    chip.textContent = `${active ? '✓ ' : '+ '}${doc.filename} (${metaBit})`;
     chip.title = doc.preview || doc.filename;
     chip.addEventListener('click', () => {
       if (state.selectedContextFileIds.has(doc.id)) state.selectedContextFileIds.delete(doc.id);
       else state.selectedContextFileIds.add(doc.id);
       const nowActive = state.selectedContextFileIds.has(doc.id);
       chip.classList.toggle('is-selected', nowActive);
-      chip.textContent = `${nowActive ? '✓ ' : '+ '}${doc.filename} (${Number(doc.extractedChars ?? 0).toLocaleString('pt-BR')} chars${pagesBit})`;
+      chip.textContent = `${nowActive ? '✓ ' : '+ '}${doc.filename} (${metaBit})`;
       els.criterionConfirmCheckbox.checked = false;
       updateConfirmButtonState();
     });
@@ -1589,6 +1771,7 @@ const ACTION_LABELS = {
   wait: 'Esperar', wait_until: 'Esperar uma condição',
   steps: 'Executar uma sequência', verified_steps: 'Executar passos verificados',
   list_monitors: 'Listar monitores', select_monitor: 'Escolher monitor',
+  adaptive: 'Passo adaptativo (IA)',
 };
 
 function actionLabel(action) {
@@ -2200,6 +2383,288 @@ async function handleSaveMemory(event) {
   }
 }
 
+function clearRecorderTimer() {
+  if (state.recorder.timerId) {
+    clearInterval(state.recorder.timerId);
+    state.recorder.timerId = null;
+  }
+}
+
+function updateRecorderTimerDisplay() {
+  const sec = state.recorder.active
+    ? Math.max(0, Math.floor((Date.now() - state.recorder.startedAtMs) / 1000))
+    : 0;
+  const clock = formatVideoClock(sec);
+  if (els.recTimer) els.recTimer.textContent = clock;
+  if (els.topRecLabel) {
+    els.topRecLabel.textContent = state.recorder.active ? `${clock} · Parar` : 'REC';
+  }
+}
+
+function syncRecorderUi() {
+  const { active, processing } = state.recorder;
+  if (els.topRecBtn) {
+    els.topRecBtn.classList.toggle('is-recording', active);
+    els.topRecBtn.disabled = processing;
+  }
+  if (els.recordScreenBtn) els.recordScreenBtn.disabled = active || processing;
+  if (els.savedRecBtn) els.savedRecBtn.disabled = active || processing;
+  if (els.startTaskBtn) els.startTaskBtn.disabled = active || processing || !els.goalInput.value.trim();
+
+  if (els.recorderPanel) {
+    if (active || processing) {
+      els.recorderPanel.hidden = false;
+    }
+    if (els.recorderSetupView) els.recorderSetupView.hidden = active || processing;
+    if (els.recorderActiveView) els.recorderActiveView.hidden = !active || processing;
+    if (els.recorderProcessingView) els.recorderProcessingView.hidden = !processing;
+  }
+  updateRecorderTimerDisplay();
+}
+
+function openRecorderPanel() {
+  if (state.recorder.active || state.recorder.processing) {
+    setScreen('new', { focusHeading: false });
+    syncRecorderUi();
+    return;
+  }
+  setScreen('new', { focusHeading: false });
+  if (els.recorderPanel) {
+    els.recorderPanel.hidden = false;
+    if (els.recorderSetupView) els.recorderSetupView.hidden = false;
+    if (els.recorderActiveView) els.recorderActiveView.hidden = true;
+    if (els.recorderProcessingView) els.recorderProcessingView.hidden = true;
+    els.recorderPanel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    els.recTaskName?.focus();
+  }
+}
+
+function closeRecorderSetup() {
+  if (state.recorder.active || state.recorder.processing) return;
+  if (els.recorderPanel) els.recorderPanel.hidden = true;
+}
+
+async function applyRecorderResult(res) {
+  if (res?.file) {
+    state.contextFiles.push(res.file);
+    state.selectedContextFileIds.add(res.file.id);
+    renderContextFilesList();
+    setContextFilesStatus(`${state.contextFiles.length} item(ns) de base anexado(s) para o agente.`);
+    if (!res.noTaskSteps && res.file.suggestedGoal && els.goalInput && !els.goalInput.value.trim()) {
+      els.goalInput.value = res.file.suggestedGoal;
+      syncGoalField();
+    }
+  }
+  if (res?.savedTask) {
+    await loadSavedTasks().catch(() => {});
+    if (res.preview) {
+      renderTaskPreview(res.preview);
+      setScreen('preview', { focusHeading: true });
+    }
+    showToast(`Gravação salva como tarefa adaptativa "${res.savedTask.name}".`);
+  } else if (res?.noTaskSteps) {
+    showToast('Gravação anexada. Nenhuma etapa da tarefa foi identificada.');
+  } else {
+    showToast('Gravação anexada na Nova tarefa.');
+  }
+}
+
+async function startBrowserFallbackRecording({ taskName, extraGoal, autoSaveTask, audio, harness }) {
+  if (!navigator.mediaDevices?.getDisplayMedia) {
+    throw new Error('Gravação nativa indisponível e este navegador não suporta getDisplayMedia.');
+  }
+  const displayStream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 15 }, audio: false });
+  let combinedStream = displayStream;
+  let micStream = null;
+  if (audio && navigator.mediaDevices?.getUserMedia) {
+    try {
+      micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      combinedStream = new MediaStream([...displayStream.getVideoTracks(), ...micStream.getAudioTracks()]);
+    } catch {
+      // Proceed video-only if mic permission denied.
+    }
+  }
+  const mimeCandidates = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm', 'video/mp4'];
+  const pickedMime = mimeCandidates.find(m => window.MediaRecorder?.isTypeSupported?.(m)) || '';
+  const mr = new MediaRecorder(combinedStream, pickedMime ? { mimeType: pickedMime } : undefined);
+  state.recorder.chunks = [];
+  mr.ondataavailable = evt => {
+    if (evt.data && evt.data.size > 0) state.recorder.chunks.push(evt.data);
+  };
+  displayStream.getVideoTracks()[0]?.addEventListener('ended', () => {
+    if (state.recorder.active && state.recorder.mode === 'browser') {
+      void handleStopRecording();
+    }
+  });
+  mr.start(1000);
+  state.recorder.mode = 'browser';
+  state.recorder.mediaRecorder = mr;
+  state.recorder.mediaStream = [displayStream, micStream].filter(Boolean);
+  state.recorder.meta = { taskName, extraGoal, autoSaveTask, harness };
+  state.recorder.active = true;
+  state.recorder.startedAtMs = Date.now();
+  clearRecorderTimer();
+  state.recorder.timerId = setInterval(updateRecorderTimerDisplay, 500);
+  if (els.recBackendNote) els.recBackendNote.textContent = 'Captura pelo navegador';
+  syncRecorderUi();
+}
+
+async function startScreenRecording() {
+  if (state.recorder.active || state.recorder.processing) return;
+  const monitor = Number.parseInt(els.monitorSelect?.value ?? '0', 10) || 0;
+  const audio = Boolean(els.recAudioCheckbox?.checked);
+  const autoSaveTask = Boolean(els.recAutosaveCheckbox?.checked);
+  const taskName = els.recTaskName?.value.trim() || '';
+  const extraGoal = els.goalInput?.value.trim() || '';
+  const harness = els.harnessSelect?.value || '';
+
+  if (els.recStartBtn) els.recStartBtn.disabled = true;
+  try {
+    const status = await apiRequest('/api/recorder/status');
+    state.recorder.capabilities = status.capabilities;
+    if (status.capabilities?.nativeAvailable) {
+      const { recording } = await apiRequest('/api/recorder/start', {
+        method: 'POST',
+        body: { monitor, audio, taskName, extraGoal, autoSaveTask, harness },
+      });
+      state.recorder.mode = 'native';
+      state.recorder.active = true;
+      state.recorder.startedAtMs = recording?.startedAt ? Date.parse(recording.startedAt) : Date.now();
+      state.recorder.meta = { taskName, extraGoal, autoSaveTask, harness };
+      clearRecorderTimer();
+      state.recorder.timerId = setInterval(updateRecorderTimerDisplay, 500);
+      if (els.recBackendNote) {
+        const audioTxt = recording?.hasAudio ? 'com áudio' : 'sem áudio';
+        els.recBackendNote.textContent = `${recording?.backend || 'desktop'} · ${audioTxt}`;
+      }
+      if (recording?.audioNote) showToast(recording.audioNote);
+      syncRecorderUi();
+    } else if (navigator.mediaDevices?.getDisplayMedia) {
+      await startBrowserFallbackRecording({ taskName, extraGoal, autoSaveTask, audio, harness });
+    } else {
+      throw new Error(status.capabilities?.reason || 'Gravador de tela indisponível neste ambiente.');
+    }
+  } catch (error) {
+    showToast(error.message, true);
+  } finally {
+    if (els.recStartBtn) els.recStartBtn.disabled = false;
+  }
+}
+
+async function handleStopRecording() {
+  if (!state.recorder.active || state.recorder.processing) return;
+  const mode = state.recorder.mode;
+  const meta = state.recorder.meta || {};
+  state.recorder.active = false;
+  state.recorder.processing = true;
+  clearRecorderTimer();
+  syncRecorderUi();
+
+  try {
+    if (mode === 'browser' && state.recorder.mediaRecorder) {
+      const mr = state.recorder.mediaRecorder;
+      const mimeType = mr.mimeType || 'video/webm';
+      const blob = await new Promise(resolveBlob => {
+        mr.onstop = () => resolveBlob(new Blob(state.recorder.chunks, { type: mimeType }));
+        if (mr.state !== 'inactive') mr.stop();
+        else resolveBlob(new Blob(state.recorder.chunks, { type: mimeType }));
+      });
+      for (const stream of state.recorder.mediaStream ?? []) {
+        for (const track of stream.getTracks()) track.stop();
+      }
+      state.recorder.mediaRecorder = null;
+      state.recorder.mediaStream = null;
+      state.recorder.chunks = [];
+
+      const ext = mimeType.includes('mp4') ? 'mp4' : 'webm';
+      const q = new URLSearchParams({
+        filename: `${meta.taskName ? meta.taskName : `gravacao-${Date.now()}`}.${ext}`,
+        ...(meta.taskName ? { taskName: meta.taskName } : {}),
+        ...(meta.extraGoal ? { goal: meta.extraGoal } : {}),
+        ...(meta.harness ? { harness: meta.harness } : {}),
+        autoSaveTask: meta.autoSaveTask === false ? '0' : '1',
+      });
+      const response = await fetch(withToken(`/api/recordings/import?${q.toString()}`), {
+        method: 'POST',
+        headers: {
+          'X-EchoFlow-Token': APP_TOKEN,
+          'Content-Type': 'application/octet-stream',
+        },
+        body: blob,
+      });
+      const res = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(res.error || `Erro HTTP ${response.status}`);
+      await applyRecorderResult(res);
+    } else {
+      const res = await apiRequest('/api/recorder/stop', {
+        method: 'POST',
+        body: {
+          taskName: meta.taskName || '',
+          extraGoal: meta.extraGoal || '',
+          autoSaveTask: meta.autoSaveTask !== false,
+          harness: meta.harness || '',
+        },
+      });
+      await applyRecorderResult(res);
+    }
+    if (els.recTaskName) els.recTaskName.value = '';
+    if (els.recorderPanel) els.recorderPanel.hidden = true;
+  } catch (error) {
+    showToast(error.message, true);
+  } finally {
+    state.recorder.processing = false;
+    state.recorder.mode = null;
+    syncRecorderUi();
+  }
+}
+
+async function handleDiscardRecording() {
+  if (!state.recorder.active) return;
+  const mode = state.recorder.mode;
+  clearRecorderTimer();
+  state.recorder.active = false;
+  state.recorder.mode = null;
+  if (mode === 'browser') {
+    try {
+      if (state.recorder.mediaRecorder?.state !== 'inactive') state.recorder.mediaRecorder?.stop();
+    } catch {}
+    for (const stream of state.recorder.mediaStream ?? []) {
+      for (const track of stream.getTracks()) track.stop();
+    }
+    state.recorder.mediaRecorder = null;
+    state.recorder.mediaStream = null;
+    state.recorder.chunks = [];
+  } else {
+    await apiRequest('/api/recorder/cancel', { method: 'POST', body: {} }).catch(() => {});
+  }
+  syncRecorderUi();
+  closeRecorderSetup();
+  showToast('Gravação descartada.');
+}
+
+async function refreshRecorderStatus() {
+  try {
+    const status = await apiRequest('/api/recorder/status');
+    state.recorder.capabilities = status.capabilities ?? null;
+    if (status.recording) {
+      state.recorder.active = true;
+      state.recorder.mode = 'native';
+      state.recorder.startedAtMs = status.startedAt ? Date.parse(status.startedAt) : Date.now();
+      state.recorder.meta = {
+        taskName: status.taskName || '',
+        extraGoal: status.extraGoal || '',
+        autoSaveTask: status.autoSaveTask !== false,
+        harness: status.harness || '',
+      };
+      clearRecorderTimer();
+      state.recorder.timerId = setInterval(updateRecorderTimerDisplay, 500);
+      syncRecorderUi();
+    }
+  } catch {
+    // Non-fatal probe on load.
+  }
+}
+
 function stepsText(count) {
   return count === 1 ? '1 passo' : `${count} passos`;
 }
@@ -2229,6 +2694,7 @@ async function loadSavedTasks() {
   }
 
   for (const task of state.tasks) {
+    const isAdaptive = task.kind === 'adaptive_video' || task.executionMode === 'adaptive';
     const card = document.createElement('article');
     card.className = 'panel task-card';
 
@@ -2238,13 +2704,20 @@ async function loadSavedTasks() {
 
     const toolPill = document.createElement('span');
     toolPill.className = 'pill pill-subtle';
-    toolPill.textContent = formatMode(task.tool);
+    toolPill.textContent = isAdaptive ? 'Vídeo adaptativo' : formatMode(task.tool);
 
     const stepsPill = document.createElement('span');
     stepsPill.className = 'pill pill-neutral';
     stepsPill.textContent = stepsText(task.stepsCount);
 
     meta.append(toolPill, stepsPill);
+
+    if (isAdaptive && Number.isFinite(task.durationSec) && task.durationSec > 0) {
+      const durPill = document.createElement('span');
+      durPill.className = 'pill pill-neutral';
+      durPill.textContent = formatVideoClock(task.durationSec);
+      meta.appendChild(durPill);
+    }
 
     if (task.mutatingStepsCount > 0) {
       const mutPill = document.createElement('span');
@@ -2283,7 +2756,7 @@ async function loadSavedTasks() {
     const previewBtn = document.createElement('button');
     previewBtn.type = 'button';
     previewBtn.className = 'btn btn-primary';
-    previewBtn.textContent = 'Revisar e repetir';
+    previewBtn.textContent = isAdaptive ? 'Revisar e executar' : 'Revisar e repetir';
     previewBtn.dataset.previewTaskId = task.id;
     previewBtn.addEventListener('click', () => openTaskPreview(task.id));
 
@@ -2330,26 +2803,35 @@ function formatExpectSummary(expectObj) {
 
 function updateReplayButtonState() {
   const preview = state.previewTask;
-  const needsUnverifiedOptIn = Boolean(preview && preview.tool === 'desktop' && preview.verification && !preview.verification.canReplayStrict);
+  const isAdaptive = Boolean(preview && (preview.kind === 'adaptive_video' || preview.executionMode === 'adaptive'));
+  const needsUnverifiedOptIn = Boolean(!isAdaptive && preview && preview.tool === 'desktop' && preview.verification && !preview.verification.canReplayStrict);
   const unverifiedOk = !needsUnverifiedOptIn || Boolean(els.previewAllowUnverifiedCheckbox?.checked);
-  els.previewReplayBtn.disabled = !(preview && els.previewConfirmCheckbox.checked && unverifiedOk);
+  els.previewReplayBtn.disabled = !(preview && els.previewConfirmCheckbox.checked && unverifiedOk && !state.recorder.active);
 }
 
 function renderTaskPreview(preview) {
   state.previewTask = preview;
+  const isAdaptive = Boolean(preview.kind === 'adaptive_video' || preview.executionMode === 'adaptive');
   els.previewTitle.textContent = preview.name;
   els.previewGoal.textContent = preview.goal;
 
   els.previewBadges.textContent = '';
   const toolBadge = document.createElement('span');
   toolBadge.className = 'pill pill-subtle';
-  toolBadge.textContent = formatMode(preview.tool);
+  toolBadge.textContent = isAdaptive ? 'Vídeo adaptativo (IA)' : formatMode(preview.tool);
 
   const countBadge = document.createElement('span');
   countBadge.className = 'pill pill-neutral';
   countBadge.textContent = stepsText(preview.stepsCount);
 
   els.previewBadges.append(toolBadge, countBadge);
+
+  if (isAdaptive && preview.video?.durationSec) {
+    const durBadge = document.createElement('span');
+    durBadge.className = 'pill pill-neutral';
+    durBadge.textContent = formatVideoClock(preview.video.durationSec);
+    els.previewBadges.appendChild(durBadge);
+  }
 
   if (preview.mutatingStepsCount > 0) {
     const warnBadge = document.createElement('span');
@@ -2368,7 +2850,68 @@ function renderTaskPreview(preview) {
     els.previewBadges.appendChild(verBadge);
   }
 
-  const needsOptIn = Boolean(preview.tool === 'desktop' && ver && !ver.canReplayStrict);
+  if (isAdaptive && els.previewVideoPanel) {
+    els.previewVideoPanel.hidden = false;
+    if (els.previewVideoPlayer && preview.videoUrl) {
+      els.previewVideoPlayer.src = withToken(preview.videoUrl);
+    }
+    const metaBits = [
+      preview.video?.originalFilename || preview.video?.filename || 'video',
+      formatVideoClock(preview.video?.durationSec),
+      ...(preview.video?.width && preview.video?.height ? [`${preview.video.width}×${preview.video.height}`] : []),
+      ...(preview.analysis?.apps?.length ? [`Apps: ${preview.analysis.apps.join(', ')}`] : []),
+      ...(preview.analysis?.source === 'ai' ? [`Analisado por ${formatHarness(preview.analysis.engine)}`] : ['Síntese heurística']),
+    ];
+    if (els.previewVideoMeta) els.previewVideoMeta.textContent = metaBits.join(' · ');
+
+    if (els.previewAdaptiveRulesList && els.previewAdaptiveRulesBox) {
+      els.previewAdaptiveRulesList.textContent = '';
+      const rules = Array.isArray(preview.analysis?.adaptationRules) ? preview.analysis.adaptationRules : [];
+      for (const r of rules) {
+        const li = document.createElement('li');
+        li.textContent = r;
+        els.previewAdaptiveRulesList.appendChild(li);
+      }
+      els.previewAdaptiveRulesBox.hidden = rules.length === 0;
+    }
+
+    if (els.previewTranscriptBox && els.previewTranscriptText) {
+      const tr = preview.analysis?.audioTranscript || '';
+      els.previewTranscriptText.textContent = tr;
+      els.previewTranscriptBox.hidden = !tr;
+    }
+
+    if (els.previewStoryboardDetails && els.previewStoryboardImg) {
+      if (preview.storyboardUrl) {
+        els.previewStoryboardImg.src = withToken(preview.storyboardUrl);
+        els.previewStoryboardDetails.hidden = false;
+      } else {
+        els.previewStoryboardImg.removeAttribute('src');
+        els.previewStoryboardDetails.hidden = true;
+      }
+      els.previewStoryboardDetails.open = false;
+    }
+
+    if (els.previewFixedControls) els.previewFixedControls.hidden = true;
+    if (els.previewAdaptiveControls) els.previewAdaptiveControls.hidden = false;
+    if (els.adaptiveHarnessSelect && preview.analysis?.engine && [...els.adaptiveHarnessSelect.options].some(o => o.value === preview.analysis.engine)) {
+      els.adaptiveHarnessSelect.value = preview.analysis.engine;
+    }
+    if (els.adaptiveExtraInput) els.adaptiveExtraInput.value = '';
+    els.previewReplayBtn.textContent = 'Confirmar e executar adaptativamente';
+  } else {
+    if (els.previewVideoPanel) els.previewVideoPanel.hidden = true;
+    if (els.previewVideoPlayer) {
+      try { els.previewVideoPlayer.pause(); } catch {}
+      els.previewVideoPlayer.removeAttribute('src');
+      els.previewVideoPlayer.load();
+    }
+    if (els.previewFixedControls) els.previewFixedControls.hidden = false;
+    if (els.previewAdaptiveControls) els.previewAdaptiveControls.hidden = true;
+    els.previewReplayBtn.textContent = 'Confirmar e repetir';
+  }
+
+  const needsOptIn = Boolean(!isAdaptive && preview.tool === 'desktop' && ver && !ver.canReplayStrict);
   if (needsOptIn) {
     els.previewVerificationText.textContent = `${ver.summary}. Reconstrua as verificações pelas capturas salvas ou confirme a execução sem pré-condição visual.`;
     els.previewRepairBtn.hidden = !preview.canRepairVerification;
@@ -2413,23 +2956,25 @@ function renderTaskPreview(preview) {
 
     const title = document.createElement('span');
     title.className = 'step-action';
-    title.textContent = `${step.stepNumber}. ${actionLabel(step.action)}`;
+    title.textContent = isAdaptive
+      ? `${step.stepNumber}. [${formatVideoClock(step.timestampSec)}] ${step.intent}`
+      : `${step.stepNumber}. ${actionLabel(step.action)}`;
     head.appendChild(title);
 
     if (step.altersContent) {
       const mutTag = document.createElement('span');
       mutTag.className = 'pill pill-warning';
-      mutTag.textContent = `altera conteúdo · ${step.alterReason}`;
+      mutTag.textContent = isAdaptive ? 'altera conteúdo' : `altera conteúdo · ${step.alterReason}`;
       head.appendChild(mutTag);
     }
 
-    if (step.isPointStep) {
+    if (!isAdaptive && step.isPointStep) {
       const preTag = document.createElement('span');
       preTag.className = `pill ${step.hasPrecondition ? 'pill-success' : 'pill-danger'}`;
       preTag.textContent = step.hasPrecondition ? 'pré-condição OK' : 'sem pré-condição visual';
       head.appendChild(preTag);
     }
-    if (step.hasAnchor) {
+    if (!isAdaptive && step.hasAnchor) {
       const uiaTag = document.createElement('span');
       uiaTag.className = 'pill pill-subtle';
       uiaTag.textContent = 'âncora UIA';
@@ -2438,11 +2983,15 @@ function renderTaskPreview(preview) {
 
     const argsEl = document.createElement('p');
     argsEl.className = 'preview-step-details';
-    argsEl.textContent = describeAction(step.action, step.args);
+    argsEl.textContent = isAdaptive
+      ? `Alvo: ${step.target} · Adaptação: ${step.adaptationHint}`
+      : describeAction(step.action, step.args);
 
     const expEl = document.createElement('p');
     expEl.className = 'preview-step-details';
-    expEl.textContent = `Expectativa: ${formatExpectSummary(step.expect)}`;
+    expEl.textContent = isAdaptive
+      ? `Esperado: ${step.expectedOutcome}`
+      : `Expectativa: ${formatExpectSummary(step.expect)}`;
 
     content.append(head, argsEl, expEl);
     li.append(thumb, content);
@@ -2483,22 +3032,40 @@ async function handleRepairVerification() {
 
 async function handleConfirmedReplay() {
   if (!state.previewTask || !els.previewConfirmCheckbox.checked) return;
+  const isAdaptive = Boolean(state.previewTask.kind === 'adaptive_video' || state.previewTask.executionMode === 'adaptive');
   const allowUnverified = Boolean(
-    state.previewTask.tool === 'desktop'
+    !isAdaptive
+    && state.previewTask.tool === 'desktop'
     && state.previewTask.verification
     && !state.previewTask.verification.canReplayStrict
     && els.previewAllowUnverifiedCheckbox.checked,
   );
   els.previewReplayBtn.disabled = true;
   try {
-    const fallback = els.replayFallbackSelect.value || undefined;
+    const body = isAdaptive
+      ? {
+          confirmed: true,
+          harness: els.adaptiveHarnessSelect?.value || els.harnessSelect?.value || 'codex',
+          monitor: Number.parseInt(els.adaptiveMonitorSelect?.value ?? '0', 10) || 0,
+          profile: els.adaptiveProfileSelect?.value || 'balanced',
+          extraInstructions: els.adaptiveExtraInput?.value.trim() || '',
+        }
+      : {
+          confirmed: true,
+          fallback: els.replayFallbackSelect.value || undefined,
+          allowUnverified,
+        };
     const { run } = await apiRequest(`/api/tasks/${encodeURIComponent(state.previewTask.id)}/replay`, {
       method: 'POST',
-      body: { confirmed: true, fallback, allowUnverified },
+      body,
     });
     attachToRun(run);
     setScreen('live', { focusHeading: true });
-    showToast(`Repetindo "${state.previewTask.name}".`);
+    showToast(
+      isAdaptive
+        ? `Executando "${state.previewTask.name}" em modo adaptativo.`
+        : `Repetindo "${state.previewTask.name}".`,
+    );
   } catch (error) {
     showToast(error.message, true);
     updateReplayButtonState();
@@ -2550,6 +3117,16 @@ function wireEvents() {
   window.addEventListener('drop', evt => evt.preventDefault());
 
   els.contextFilePickBtn?.addEventListener('click', () => els.contextFileInput?.click());
+  els.recordScreenBtn?.addEventListener('click', openRecorderPanel);
+  els.savedRecBtn?.addEventListener('click', openRecorderPanel);
+  els.topRecBtn?.addEventListener('click', () => {
+    if (state.recorder.active) void handleStopRecording();
+    else openRecorderPanel();
+  });
+  els.recStartBtn?.addEventListener('click', () => void startScreenRecording());
+  els.recCancelSetupBtn?.addEventListener('click', closeRecorderSetup);
+  els.recStopBtn?.addEventListener('click', () => void handleStopRecording());
+  els.recDiscardBtn?.addEventListener('click', () => void handleDiscardRecording());
   els.contextFileInput?.addEventListener('change', evt => {
     const files = evt.target.files;
     void uploadContextFiles(files).finally(() => {
@@ -2594,6 +3171,8 @@ function wireEvents() {
   els.installCodexBtn.addEventListener('click', () => handleInstallTool('codex'));
   els.loginCodexBtn.addEventListener('click', () => handleLoginHarness('codex'));
   els.enableGlobalSpaceBtn?.addEventListener('click', handleEnableGlobalSpace);
+  els.resetPermissionsBtn?.addEventListener('click', handleResetPermissions);
+  els.resetPermissionsInlineBtn?.addEventListener('click', handleResetPermissions);
   els.aiAssistSetupBtn?.addEventListener('click', handleAiAssistSetup);
   els.memoriesToggleBtn?.addEventListener('click', () => setScreen('memories', { focusHeading: true }));
   els.installChromiumBtn.addEventListener('click', () => handleInstallTool('chromium'));
@@ -2748,7 +3327,12 @@ async function init() {
   });
   syncNavOverflow();
   renderRouteMap();
-  await Promise.allSettled([loadPreflight({ isInitial: true }), loadMonitors({ probe: false }), loadSavedTasks()]);
+  await Promise.allSettled([
+    loadPreflight({ isInitial: true }),
+    loadMonitors({ probe: false }),
+    loadSavedTasks(),
+    refreshRecorderStatus(),
+  ]);
 
   // Reattach to an active run if page was reloaded while a run is live.
   try {

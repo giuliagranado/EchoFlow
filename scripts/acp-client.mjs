@@ -196,7 +196,7 @@ export class AgyAcpSessionHost {
     for (const sessionId of this.sessions.keys()) this.#safeWrite({ jsonrpc: '2.0', method: 'session/cancel', params: { sessionId } });
   }
 
-  async runTask({ cwd, mcpServers = [], model = null, effort = 'low', prompt, timeoutMs = 300000 }) {
+  async runTask({ cwd, mcpServers = [], model = null, effort = 'low', prompt, images = [], timeoutMs = 300000 }) {
     await this.start();
     const formattedServers = mcpServers.map(srv => ({
       name: srv.name,
@@ -219,9 +219,20 @@ export class AgyAcpSessionHost {
       if (resolvedModelId && resolvedModelId !== newRes.models?.currentModelId) {
         await this.request('session/set_model', { sessionId, modelId: resolvedModelId }, 10000).catch(() => {});
       }
+      const promptBlocks = [{ type: 'text', text: prompt }];
+      if (Array.isArray(images)) {
+        for (const img of images) {
+          if (!img?.data) continue;
+          promptBlocks.push({
+            type: 'image',
+            data: img.data,
+            mimeType: img.mimeType || 'image/jpeg',
+          });
+        }
+      }
       const promptRes = await this.request('session/prompt', {
         sessionId,
-        prompt: [{ type: 'text', text: prompt }],
+        prompt: promptBlocks,
       }, timeoutMs).catch(error => {
         this.#safeWrite({ jsonrpc: '2.0', method: 'session/cancel', params: { sessionId } });
         throw error;

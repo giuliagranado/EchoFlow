@@ -574,11 +574,19 @@ export function formatReferenceDocumentsForPrompt(docs, { maxChars, forPlanner =
   if (validDocs.length === 0) return '';
 
   const buildHeader = doc => {
-    const meta = [
-      String(doc.kind ?? 'doc').toUpperCase(),
-      `${doc.extractedChars ?? doc.text.length} caracteres`,
-      ...(doc.pageCount ? [`${doc.pageCount} págs`] : []),
-    ].join(', ');
+    const kindLabel = String(doc.kind ?? 'doc').toUpperCase();
+    const meta = doc.kind === 'video'
+      ? [
+          'VIDEO',
+          ...(Number.isFinite(doc.video?.durationSec) ? [`${Math.round(doc.video.durationSec)}s`] : []),
+          ...(doc.pageCount ? [`${doc.pageCount} cenas`] : []),
+          `${doc.extractedChars ?? doc.text.length} caracteres`,
+        ].join(', ')
+      : [
+          kindLabel,
+          `${doc.extractedChars ?? doc.text.length} caracteres`,
+          ...(doc.pageCount ? [`${doc.pageCount} págs`] : []),
+        ].join(', ');
     return `### ${doc.filename} (${meta})\n`;
   };
 

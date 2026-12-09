@@ -653,3 +653,9 @@ Em continuidade na branch `docs/sync-install-demo-sprints-post-pr32` (**[PR #33]
 2026-11-25 01:04 BRT, Codex Sol no Conselho: inspecionados `app/native-window.py`, `app/styles.css`, `app/server.mjs`, `app/env-setup.mjs`, `app/app.js`, `scripts/harness-run.mjs` e `scripts/fast-run.mjs`. Dos testes existentes, passaram 16/16 em `test/app.test.mjs` e `test/fast-run.test.mjs` (Ubuntu 26.04, Node v20.18.0, harnesses e motor simulados). Verificação pontual adicional confirmou a perda do critério e o falso positivo do motor direto por HTTP loopback com desktop e modelo simulados. O relato de parada no jogo ainda precisa de correlação com logs ou reprodução com operador. A leitura de CPU confirma a carga, e o teste A/B para medir a contribuição de cada efeito ainda está pendente.
 
 Propostas registradas na [Issue #26](https://github.com/giuliagranado/EchoFlow/issues/26). Branch `feat/standalone-desktop-app`, HEAD local `5dbbca0`, remoto `add646a` verificado. Revisão da cópia de trabalho com alterações de implementação preexistentes. Só o registro da sprint foi editado nesta revisão, sem publicação de commit. Para retomar em outra máquina, sincronizar a cópia de trabalho revisada antes de repetir os testes. Sem teste físico novo de mouse/teclado.
+
+### Histórico — exclusão dos controles do REC da tarefa adaptativa
+
+2026-12-09 11:09 -0300, Gustavo com Codex. Correção local na branch `feat/reference-files` (base `368e093`). Ubuntu 26.04.1, Node 20.18.0, 6/6 testes de vídeo/REC com captura sintética e visão simulada. Ensaio com modelo real e operador pendente. Registro na [Issue #27](https://github.com/giuliagranado/EchoFlow/issues/27).
+
+Gustavo confirmou em 2026-12-09 que a correção do REC funcionou com um vídeo real. Modelo e ambiente desse ensaio não foram informados.

@@ -59,6 +59,10 @@
           <svg class="theme-icon theme-icon-sun" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M5.3 18.7l1.8-1.8M16.9 7.1l1.8-1.8"/></svg>
           <svg class="theme-icon theme-icon-moon" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/></svg>
         </button>
+        <button type="button" class="btn btn-rec btn-sm" id="top-rec-btn" aria-label="Gravar tela como tarefa adaptativa">
+          <span class="rec-dot" aria-hidden="true"></span>
+          <span id="top-rec-label">REC</span>
+        </button>
         <button type="button" class="btn btn-ghost btn-sm" id="memories-toggle-btn">Memórias (.md)</button>
         <button type="button" class="btn btn-ghost btn-sm" id="preflight-toggle-btn" aria-expanded="false" aria-controls="preflight-card">Configurações</button>
         <button type="button" class="btn btn-stop" id="stop-run-btn" aria-label="Parar o agente agora" aria-keyshortcuts="Escape" hidden disabled><span id="stop-run-label">Parar</span> <kbd>Esc</kbd></button>
@@ -91,6 +95,7 @@
           <button type="button" class="btn btn-primary btn-sm" id="install-claude-btn">Instalar Claude Code localmente</button>
           <button type="button" class="btn btn-primary btn-sm" id="login-claude-btn" hidden>Entrar com Claude</button>
           <button type="button" class="btn btn-primary btn-sm" id="enable-global-space-btn" hidden>Ativar Espaço global (Wayland)</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="reset-permissions-btn" hidden>Reiniciar permissões (tela/mouse)</button>
           <button type="button" class="btn btn-primary btn-sm" id="ai-assist-setup-btn" hidden>Auto-configurar outros motores (IA)</button>
           <button type="button" class="btn btn-ghost btn-sm" id="install-chromium-btn">Instalar navegador de teste</button>
           <span id="preflight-install-status" class="muted small" aria-live="polite"></span>
@@ -185,21 +190,69 @@
             ></textarea>
             <p class="field-error" id="goal-error" hidden>Escreva o que o agente deve fazer.</p>
 
-            <div class="context-files-box" aria-label="Arquivos de referência">
+            <div class="context-files-box" aria-label="Arquivos e vídeos de referência">
               <div id="context-dropzone" class="context-dropzone">
                 <input
                   type="file"
                   id="context-file-input"
-                  accept=".md,.markdown,.txt,.pdf,text/markdown,text/plain,application/pdf"
+                  accept=".md,.markdown,.txt,.pdf,.mp4,.m4v,.mov,.webm,.mkv,.avi,.wmv,.flv,.mpeg,.mpg,.ogv,.ts,.mts,.m2ts,.3gp,.3g2,text/markdown,text/plain,application/pdf,video/*"
                   multiple
                   hidden
                 >
                 <div class="context-dropzone-copy">
-                  <button type="button" class="btn btn-ghost btn-sm" id="context-file-pick-btn">Anexar .md, .pdf ou .txt</button>
-                  <span class="field-hint">Ou arraste arquivos aqui. Usados como base para o agente preencher campos e concluir a tarefa (apenas nesta sessão local).</span>
+                  <button type="button" class="btn btn-ghost btn-sm" id="context-file-pick-btn">Anexar arquivo ou vídeo</button>
+                  <button type="button" class="btn btn-rec btn-sm" id="record-screen-btn">
+                    <span class="rec-dot" aria-hidden="true"></span>Gravar tela (REC)
+                  </button>
+                  <span class="field-hint">Ou arraste arquivos aqui: .md, .pdf, .txt ou vídeos (.mp4, .mkv, .mov, .webm, .avi…).</span>
                 </div>
                 <span class="field-hint context-files-status" id="context-files-status" aria-live="polite" hidden></span>
               </div>
+
+              <div id="recorder-panel" class="recorder-panel" hidden>
+                <div id="recorder-setup-view" class="recorder-setup-view">
+                  <div class="recorder-setup-grid">
+                    <div class="field">
+                      <label for="rec-task-name">Nome da tarefa gravada (opcional)</label>
+                      <input type="text" id="rec-task-name" placeholder="Ex.: Exportar planilha e enviar e-mail">
+                    </div>
+                  </div>
+                  <div class="recorder-setup-options">
+                    <label class="inline-toggle" for="rec-audio-checkbox">
+                      <input type="checkbox" id="rec-audio-checkbox" checked>
+                      <span>Gravar microfone (opcional)</span>
+                    </label>
+                    <label class="inline-toggle" for="rec-autosave-checkbox">
+                      <input type="checkbox" id="rec-autosave-checkbox" checked>
+                      <span>Salvar vídeo e criar tarefa adaptativa em Tarefas salvas</span>
+                    </label>
+                  </div>
+                  <div class="form-actions">
+                    <button type="button" class="btn btn-rec btn-sm" id="rec-start-btn">
+                      <span class="rec-dot" aria-hidden="true"></span>Iniciar gravação
+                    </button>
+                    <button type="button" class="btn btn-ghost btn-sm" id="rec-cancel-setup-btn">Cancelar</button>
+                  </div>
+                </div>
+
+                <div id="recorder-active-view" class="recorder-active-bar" hidden>
+                  <span class="rec-dot is-pulsing" aria-hidden="true"></span>
+                  <div class="recorder-active-info">
+                    <strong id="rec-active-label">Gravando tela…</strong>
+                    <span id="rec-timer" class="rec-timer">00:00</span>
+                    <span id="rec-backend-note" class="muted small"></span>
+                  </div>
+                  <div class="recorder-active-actions">
+                    <button type="button" class="btn btn-primary btn-sm" id="rec-stop-btn">Parar e salvar</button>
+                    <button type="button" class="btn btn-ghost btn-sm" id="rec-discard-btn">Descartar</button>
+                  </div>
+                </div>
+
+                <div id="recorder-processing-view" class="recorder-processing-bar" hidden>
+                  <span class="muted small" id="rec-processing-text">Analisando vídeo gravado e gerando tarefa adaptativa…</span>
+                </div>
+              </div>
+
               <ul id="context-files-list" class="context-files-list" hidden></ul>
             </div>
 
@@ -228,7 +281,10 @@
               <div class="field field-monitor" id="monitor-field">
                 <div class="label-row">
                   <label for="monitor-select">Monitor</label>
-                  <button type="button" class="btn-link" id="refresh-monitors-btn">Detectar</button>
+                  <div class="status-cluster">
+                    <button type="button" class="btn-link" id="reset-permissions-inline-btn" title="Limpar autorização salva para autorizar tela, mouse e teclado novamente" hidden>Reiniciar permissões</button>
+                    <button type="button" class="btn-link" id="refresh-monitors-btn">Detectar</button>
+                  </div>
                 </div>
                 <select id="monitor-select" name="monitor" aria-describedby="monitor-hint">
                   <option value="0">Monitor 0 (padrão)</option>
@@ -530,9 +586,14 @@
         <div class="screen-header">
           <div>
             <h2>Tarefas salvas</h2>
-            <p class="muted">Escolha uma tarefa e revise os passos antes de repetir.</p>
+            <p class="muted">Escolha uma tarefa e revise os passos antes de repetir — vídeos gravados são executados de forma adaptativa.</p>
           </div>
-          <button type="button" class="btn btn-ghost" id="refresh-tasks-btn">Atualizar</button>
+          <div class="status-cluster">
+            <button type="button" class="btn btn-rec btn-sm" id="saved-rec-btn">
+              <span class="rec-dot" aria-hidden="true"></span>Gravar nova tarefa (REC)
+            </button>
+            <button type="button" class="btn btn-ghost" id="refresh-tasks-btn">Atualizar</button>
+          </div>
         </div>
 
         <div id="saved-tasks-list" class="tasks-grid" aria-live="polite">
@@ -568,25 +629,83 @@
           </div>
         </div>
 
+        <div class="panel preview-video-panel" id="preview-video-panel" hidden>
+          <div class="preview-video-banner">
+            <strong>Execução adaptativa por IA:</strong>
+            <span>o agente entende a intenção deste vídeo e adapta cliques, janelas e campos à sua tela atual — sem depender de coordenadas fixas.</span>
+          </div>
+          <video id="preview-video-player" class="preview-video-player" controls preload="metadata"></video>
+          <p id="preview-video-meta" class="muted small"></p>
+          <div id="preview-adaptive-rules-box" class="adaptive-rules-box" hidden>
+            <span class="summary-label">Regras de adaptação</span>
+            <ul id="preview-adaptive-rules-list" class="checklist"></ul>
+          </div>
+          <div id="preview-transcript-box" class="adaptive-transcript-box" hidden>
+            <span class="summary-label">Narração transcrita</span>
+            <p id="preview-transcript-text" class="small muted"></p>
+          </div>
+          <details id="preview-storyboard-details" class="logs-drawer" hidden>
+            <summary>Ver storyboard (cenas extraídas)</summary>
+            <img id="preview-storyboard-img" class="preview-storyboard-img" alt="Storyboard com cenas extraídas do vídeo">
+          </details>
+        </div>
+
         <ol id="preview-steps-list" class="preview-steps">
           <li class="panel empty-card">Escolha uma tarefa salva para ver os passos gravados.</li>
         </ol>
 
         <div class="panel preview-controls" id="preview-controls" hidden>
-          <div class="field">
-            <label for="replay-fallback-select">Se a tela estiver diferente</label>
-            <select id="replay-fallback-select">
-              <option value="">Parar (usar só os passos gravados)</option>
-              <option value="codex">Continuar com o Codex CLI</option>
-              <option value="claude">Continuar com o Claude Code</option>
-              <option value="agy">Continuar com o Antigravity</option>
-            </select>
+          <div id="preview-fixed-controls">
+            <div class="field">
+              <label for="replay-fallback-select">Se a tela estiver diferente</label>
+              <select id="replay-fallback-select">
+                <option value="">Parar (usar só os passos gravados)</option>
+                <option value="codex">Continuar com o Codex CLI</option>
+                <option value="claude">Continuar com o Claude Code</option>
+                <option value="agy">Continuar com o Antigravity</option>
+              </select>
+            </div>
+
+            <label class="confirm-check" id="preview-allow-unverified-label" for="preview-allow-unverified-checkbox" hidden>
+              <input type="checkbox" id="preview-allow-unverified-checkbox">
+              <span>Executar mesmo sem verificação visual de região — confirmo que a tela já está pronta.</span>
+            </label>
           </div>
 
-          <label class="confirm-check" id="preview-allow-unverified-label" for="preview-allow-unverified-checkbox" hidden>
-            <input type="checkbox" id="preview-allow-unverified-checkbox">
-            <span>Executar mesmo sem verificação visual de região — confirmo que a tela já está pronta.</span>
-          </label>
+          <div id="preview-adaptive-controls" class="preview-adaptive-controls" hidden>
+            <div class="form-grid">
+              <div class="field">
+                <label for="adaptive-harness-select">Agente (IA) adaptativo</label>
+                <select id="adaptive-harness-select">
+                  <option value="orchestrator">Automático — Equipe EchoFlow (experimental)</option>
+                  <option value="codex" selected>Codex CLI</option>
+                  <option value="claude">Claude Code</option>
+                  <option value="agy">Antigravity</option>
+                  <option value="openai">OpenAI / Compatível API</option>
+                  <option value="anthropic">Anthropic API direta</option>
+                  <option value="local">Ollama local (offline)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="adaptive-monitor-select">Monitor</label>
+                <select id="adaptive-monitor-select">
+                  <option value="0">Monitor 0 (padrão)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="adaptive-profile-select">Uso de imagens</label>
+                <select id="adaptive-profile-select">
+                  <option value="balanced" selected>Equilibrado (balanced)</option>
+                  <option value="eco">Econômico (eco)</option>
+                  <option value="max">Máxima precisão (max)</option>
+                </select>
+              </div>
+            </div>
+            <div class="field">
+              <label for="adaptive-extra-input">Instrução ou adaptação extra para esta execução (opcional)</label>
+              <input type="text" id="adaptive-extra-input" placeholder="Ex.: usar o arquivo atual da tela ou adaptar para outro cliente">
+            </div>
+          </div>
 
           <label class="confirm-check" for="preview-confirm-checkbox">
             <input type="checkbox" id="preview-confirm-checkbox">

@@ -473,15 +473,19 @@ class Desktop:
             'types': GLib.Variant('u', 1), 'multiple': GLib.Variant('b', True),
             'cursor_mode': GLib.Variant('u', 2)}])
         result = self.request(RD, 'Start', '(osa{sv})', [self.session, '', {}])
+        self.devices = result.get('devices', 0)
         new_token = result.get('restore_token')
-        if isinstance(new_token, str) and new_token.strip():
+        # Only persist restore_token when input control (devices > 0) was actually granted;
+        # otherwise Ubuntu would keep restoring a view-only session without prompting again.
+        if isinstance(new_token, str) and new_token.strip() and self.devices > 0:
             self._save_restore_token(new_token)
             self.permission_persisted = True
             self.restored_without_prompt = bool(restore_token)
         else:
+            if self.devices == 0:
+                self._clear_restore_token()
             self.permission_persisted = False
             self.restored_without_prompt = False
-        self.devices = result.get('devices', 0)
         streams = result.get('streams', [])
         if not streams:
             raise RuntimeError('No monitor was granted by the portal')

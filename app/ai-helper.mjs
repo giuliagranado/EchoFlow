@@ -1,7 +1,8 @@
 import { spawn } from 'node:child_process';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { extname, join } from 'node:path';
 import { resolveHarnessBinary } from '../scripts/claude-desktop-autonomous.mjs';
 import { createMotor, ImageHistoryBuffer, parseDecision } from '../scripts/fast-run.mjs';
 import { resolveBinInvocation } from '../scripts/harness-run.mjs';
@@ -174,4 +175,124 @@ export async function runTextJsonTurn({
   } finally {
     await rm(workDir, { recursive: true, force: true }).catch(() => {});
   }
+}
+
+function guessImageMime(filePath) {
+  const ext = extname(String(filePath ?? '')).toLowerCase();
+  if (ext === '.png') return 'image/png';
+  if (ext === '.webp') return 'image/webp';
+  if (ext === '.gif') return 'image/gif';
+  return 'image/jpeg';
+}
+
+/**
+ * Executes an isolated multimodal (text + images) JSON turn when supported by the engine,
+ * falling back cleanly to `runTextJsonTurn` for text-only engines or unavailable image inputs.
+ */
+export async function runVisionJsonTurn({
+  engine,
+  system,
+  prompt,
+  imagePaths = [],
+  env = process.env,
+  toolsDir,
+  acpHost = null,
+  timeoutMs = 60_000,
+  maxTokens = 1600,
+  fetchImpl = fetch,
+}) {
+  const validImages = [...new Set((Array.isArray(imagePaths) ? imagePaths : []).map(p => String(p ?? '').trim()).filter(Boolean))]
+    .filter(p => existsSync(p))
+    .slice(0, 6);
+
+  if (validImages.length === 0) {
+    return runTextJsonTurn({ engine, system, prompt, env, toolsDir, acpHost, timeoutMs, maxTokens, fetchImpl });
+  }
+
+  if (['local', 'openai', 'anthropic'].includes(engine)) {
+    const imgs = await Promise.all(
+      validImages.map(async p => ({
+        data: (await readFile(p)).toString('base64'),
+        mimeType: guessImageMime(p),
+      })),
+    );
+    const motor = createMotor(engine, { env, fetchImpl, maxTokens });
+    const buffer = new ImageHistoryBuffer({
+      keep: Math.max(2, imgs.length),
+      compactAt: Math.max(4, imgs.length + 2),
+    });
+    buffer.addObservation({ text: prompt, images: imgs });
+    const out = await motor.infer(buffer, system, AbortSignal.timeout(timeoutMs));
+    const data = parseDecision(out.text);
+    return { ok: true, engine, model: motor.model, data, rawText: out.text, usedVision: true };
+  }
+
+  const combinedPrompt = `${system}\n\n${prompt}\n\nResponda EXCLUSIVAMENTE com um único objeto JSON válido, sem markdown extra.`;
+
+  if (engine === 'codex') {
+    const workDir = await mkdtemp(join(tmpdir(), 'echoflow-vision-turn-'));
+    try {
+      const { command: bin } = resolveHarnessBinary('codex', { env, toolsDir });
+      const args = [
+        'exec',
+        '--ignore-user-config',
+        '--ephemeral',
+        '--json',
+        '--skip-git-repo-check',
+        '--sandbox', 'read-only',
+        '--disable', 'shell_tool',
+        '--disable', 'multi_agent',
+        '-C', workDir,
+        '-c', `model_reasoning_effort=${JSON.stringify(env.ECHOFLOW_TEXT_REASONING_EFFORT || 'low')}`,
+        ...(env.ECHOFLOW_CODEX_MODEL ? ['-c', `model=${JSON.stringify(env.ECHOFLOW_CODEX_MODEL)}`] : []),
+        ...validImages.flatMap(p => ['-i', p]),
+        '-',
+      ];
+      const inv = resolveBinInvocation(bin, args);
+      const res = await runProcessText(inv.command, inv.args, {
+        cwd: workDir,
+        env,
+        shell: inv.shell,
+        stdinText: combinedPrompt,
+        timeoutMs,
+      });
+      const text = extractTextFromJsonl(res.stdout);
+      const data = parseDecision(text);
+      return { ok: true, engine, model: env.ECHOFLOW_CODEX_MODEL || null, data, rawText: text, usedVision: true };
+    } finally {
+      await rm(workDir, { recursive: true, force: true }).catch(() => {});
+    }
+  }
+
+  if (engine === 'agy' && acpHost) {
+    const workDir = await mkdtemp(join(tmpdir(), 'echoflow-vision-agy-'));
+    try {
+      const imgs = await Promise.all(
+        validImages.map(async p => ({
+          data: (await readFile(p)).toString('base64'),
+          mimeType: guessImageMime(p),
+        })),
+      );
+      const r = await acpHost.runTask({
+        cwd: workDir,
+        mcpServers: [],
+        model: env.ECHOFLOW_AGY_MODEL || null,
+        effort: 'low',
+        prompt: combinedPrompt,
+        images: imgs,
+        timeoutMs,
+      });
+      const text = (typeof r.finalText === 'string' && r.finalText.trim())
+        ? r.finalText
+        : extractTextFromJsonl(r.eventsOutput);
+      const data = parseDecision(text);
+      return { ok: true, engine, model: r.modelId ?? env.ECHOFLOW_AGY_MODEL ?? null, data, rawText: text, usedVision: true };
+    } catch {
+      // Fallback to text+OCR turn if ACP runtime rejects inline images.
+    } finally {
+      await rm(workDir, { recursive: true, force: true }).catch(() => {});
+    }
+  }
+
+  return runTextJsonTurn({ engine, system, prompt, env, toolsDir, acpHost, timeoutMs, maxTokens, fetchImpl });
 }

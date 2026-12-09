@@ -899,3 +899,47 @@ test('criterion decomposition, ambiguity warnings, synchronous unverified replay
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('POST /api/preflight/reset-permissions removes saved portal and recorder restore tokens behind auth', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'echoflow-reset-perms-'));
+  const portalToken = join(dir, 'portal-restore-token');
+  const recorderToken = join(dir, 'recorder-restore-token');
+  await writeFile(portalToken, 'tok-portal-123');
+  await writeFile(recorderToken, 'tok-rec-456');
+
+  const app = createAppServer({
+    port: 0,
+    runsDir: join(dir, 'runs'),
+    tasksDir: join(dir, 'tasks'),
+    skipAutoEnv: true,
+    harnessEnv: {
+      ECHOFLOW_PORTAL_TOKEN_FILE: portalToken,
+      ECHOFLOW_RECORDER_TOKEN_FILE: recorderToken,
+    },
+    preflight: async () => ({ platform: 'linux', ready: true, harnesses: {}, desktop: { globalSpaceReady: true } }),
+  });
+
+  try {
+    await app.start();
+    const res = await rawHttp({
+      port: app.port,
+      path: `/api/preflight/reset-permissions?token=${app.token}`,
+      method: 'POST',
+      headers: { Host: `127.0.0.1:${app.port}`, 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    assert.equal(res.statusCode, 200);
+    const body = JSON.parse(res.body);
+    assert.equal(body.ok, true);
+    assert.deepEqual(body.cleared.sort(), ['portal-restore-token', 'recorder-restore-token']);
+    const [pExists, rExists] = await Promise.all([
+      readFile(portalToken).then(() => true, () => false),
+      readFile(recorderToken).then(() => true, () => false),
+    ]);
+    assert.equal(pExists, false);
+    assert.equal(rExists, false);
+  } finally {
+    await app.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
