@@ -106,7 +106,7 @@ test('Rust worker: open, list_monitors, screenshot contract, wait_until and stop
     assert.equal(stable.condition, 'screen_stable');
     assert.ok(['matched', 'timeout'].includes(stable.status));
     assert.equal(typeof stable.polls, 'number');
-    assert.equal(stable.baseline, 'last_capture');
+    assert.equal(stable.baseline, undefined, 'screen_stable compares consecutive frames');
 
     await assert.rejects(s.execute({ action: 'click_mark', mark: 1 }), /No elements captured/);
     const reopened = await s.execute({ action: 'open', includeImage: false });

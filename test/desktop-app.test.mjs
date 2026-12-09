@@ -651,11 +651,15 @@ test('buildStandaloneBundle creates minimal production layout without devDepende
         assert.equal(healthRes.statusCode, 200);
         assert.equal(JSON.parse(healthRes.body).ok, true);
       } finally {
-        try { child.kill('SIGTERM'); } catch {}
+        if (child.exitCode === null && child.signalCode === null) {
+          const exited = new Promise(resolve => child.once('exit', resolve));
+          child.kill('SIGTERM');
+          await exited;
+        }
       }
     }
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true, maxRetries: 5 });
   }
 });
 

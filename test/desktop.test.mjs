@@ -671,7 +671,7 @@ test('desktop perception detects bounce-back oscillation via netChangedPct', asy
   }
 });
 
-test('desktop forwards human-like mouse glideMs by profile/env/override and portal plan_glide_points produces smooth bounded curve', async () => {
+test('desktop forwards human-like mouse glideMs by profile/env/override', async () => {
   const seen = [];
   const captureWorker = `
     process.stdin.setEncoding('utf8');
@@ -709,6 +709,9 @@ test('desktop forwards human-like mouse glideMs by profile/env/override and port
     await s.stop();
   }
 
+});
+
+test('Linux portal computes a bounded mouse glide', { skip: process.platform !== 'linux' }, async () => {
   const { execFileSync } = await import('node:child_process');
   const pyOut = execFileSync('python3', [
     '-c',
