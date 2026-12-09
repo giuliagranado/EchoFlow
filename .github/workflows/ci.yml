@@ -31,6 +31,11 @@ jobs:
       # Builds dist/echoflow-win-worker.exe so npm test also runs the native worker integration suite.
       - if: runner.os == 'Windows'
         run: npm run build:win-worker
+      - name: Install video test dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-gi python3-pil gir1.2-gstreamer-1.0 gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav
       - run: npm test
       - if: runner.os == 'Linux'
         run: python3 test/portal-monitors.py

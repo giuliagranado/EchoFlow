@@ -659,3 +659,7 @@ Propostas registradas na [Issue #26](https://github.com/giuliagranado/EchoFlow/i
 2026-12-09 11:09 -0300, Gustavo com Codex. Correção local na branch `feat/reference-files` (base `368e093`). Ubuntu 26.04.1, Node 20.18.0, 6/6 testes de vídeo/REC com captura sintética e visão simulada. Ensaio com modelo real e operador pendente. Registro na [Issue #27](https://github.com/giuliagranado/EchoFlow/issues/27).
 
 Gustavo confirmou em 2026-12-09 que a correção do REC funcionou com um vídeo real. Modelo e ambiente desse ensaio não foram informados.
+
+### Release v0.4.0
+
+2026-12-09 14:07 -0300, Gustavo solicitou a publicação e Codex preparou a versão com REC, tarefas adaptativas e arquivos de referência. Ubuntu, Node v20.18.0: check de tipos e 189 testes passaram, com 5 ignorados. A publicação e o binário Windows dependem do workflow Release.

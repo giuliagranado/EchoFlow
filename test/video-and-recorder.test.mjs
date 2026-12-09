@@ -99,7 +99,7 @@ test('video-analyzer validates all popular video formats, MIME types, and reject
   assert.equal(MAX_VIDEO_UPLOAD_BYTES, 250 * 1024 * 1024);
 });
 
-test('GStreamer extractVideoMedia decodes real .mp4, .webm and .mkv clips and generates storyboard + audio WAV; rejects corrupt bytes', async () => {
+test('GStreamer extractVideoMedia decodes real .mp4, .webm and .mkv clips and generates storyboard + audio WAV; rejects corrupt bytes', { skip: process.platform !== 'linux' }, async () => {
   const dir = await mkdtemp(join(tmpdir(), 'echoflow-video-decode-'));
   try {
     await generateTestVideos(dir);
@@ -139,7 +139,7 @@ test('GStreamer extractVideoMedia decodes real .mp4, .webm and .mkv clips and ge
   }
 });
 
-test('native synthetic screen_recorder captures playable MP4 via EOS finalization and decodes cleanly', async () => {
+test('native synthetic screen_recorder captures playable MP4 via EOS finalization and decodes cleanly', { skip: process.platform !== 'linux' }, async () => {
   const dir = await mkdtemp(join(tmpdir(), 'echoflow-rec-native-'));
   const recorder = createScreenRecorder({
     dataDir: dir,
@@ -186,7 +186,7 @@ test('native synthetic screen_recorder captures playable MP4 via EOS finalizatio
   }
 });
 
-test('server supports video upload, HTTP 206 Range streaming, REC start/stop auto-save, and adaptive replay execution without fixed coordinates', async () => {
+test('server supports video upload, HTTP 206 Range streaming, REC start/stop auto-save, and adaptive replay execution without fixed coordinates', { skip: process.platform !== 'linux' }, async () => {
   const dir = await mkdtemp(join(tmpdir(), 'echoflow-video-server-'));
   const runsDir = join(dir, 'runs');
   const tasksDir = join(dir, 'tasks');

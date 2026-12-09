@@ -5,7 +5,7 @@
 
 - **Página pública (HTTPS, com simulação interativa):** https://giuliagranado.github.io/EchoFlow/
 - **Repositório:** https://github.com/giuliagranado/EchoFlow
-- **Release Windows nativa (worker Rust `v0.3.4`):** https://github.com/giuliagranado/EchoFlow/releases/tag/v0.3.4
+- **Release Windows nativa (worker Rust `v0.4.0`):** https://github.com/giuliagranado/EchoFlow/releases/tag/v0.4.0
 
 ---
 
@@ -65,14 +65,14 @@ Pré-requisitos: **Node.js 20+** e **Git**. Na raiz do projeto:
 git clone https://github.com/giuliagranado/EchoFlow.git
 cd EchoFlow
 npm ci                     # no PowerShell Windows, use npm.cmd ci
-npm run build:win-worker   # opcional, só Windows (requer Rust); ou baixe o .exe da Release v0.3.4
+npm run build:win-worker   # opcional, só Windows (requer Rust); ou baixe o .exe da Release v0.4.0
 npm test                   # roda 142 testes unitários e de protocolo MCP (alguns são pulados conforme o sistema)
 npm run diagnose           # testa o handshake MCP real (diagnostics)
 npx playwright install chromium
 npm run test:browser       # valida 14 testes E2E em navegador isolado
 ```
 
-> **Dica Windows sem compilar Rust:** baixe `echoflow-win-worker-windows-x64.exe` da [Release v0.3.4](https://github.com/giuliagranado/EchoFlow/releases/tag/v0.3.4) e salve como `dist/echoflow-win-worker.exe` (usado automaticamente, 1,2–25× mais rápido que PowerShell). Sem ele, o fallback `scripts/desktop/windows.ps1` funciona automaticamente.
+> **Dica Windows sem compilar Rust:** baixe `echoflow-win-worker-windows-x64.exe` da [Release v0.4.0](https://github.com/giuliagranado/EchoFlow/releases/tag/v0.4.0) e salve como `dist/echoflow-win-worker.exe` (usado automaticamente, 1,2–25× mais rápido que PowerShell). Sem ele, o fallback `scripts/desktop/windows.ps1` funciona automaticamente.
 
 Para executar o servidor MCP manualmente (`stdio`, aguarda mensagens em `stdin`):
 
@@ -101,9 +101,14 @@ Para integrar a um cliente MCP (**Codex**, **Antigravity** ou **Claude Code**), 
 
 No Windows, use por exemplo `C:/projetos/EchoFlow/dist/index.js`. Se `node` não estiver no `PATH` do harness, informe o caminho absoluto do executável. Sem `ECHOFLOW_DESKTOP=1`, apenas a ferramenta somente leitura `diagnostics` fica ativa. Sem `ECHOFLOW_AUDIT_DIR`, o servidor não grava o registro. A pasta guarda capturas da tela e o texto digitado: confira tudo antes de compartilhar ([SECURITY.md](SECURITY.md)).
 
-## Novidades da v0.3.4
+## Novidades da v0.4.0
 
-- **Parar no Windows:** o `stop` podia abrir um menu de clique direito no programa embaixo do ponteiro. Agora só solta o botão direito se ele estiver pressionado. A correção está no `.exe` da v0.3.4 e no worker em PowerShell. **O `.exe` da v0.3.3 tem esse problema:** se você usa esse arquivo, troque pelo novo.
+- **Gravação de tarefas:** o REC transforma demonstrações em tarefas adaptativas e exclui os controles do próprio EchoFlow dos passos aprendidos.
+- **Arquivos de referência:** anexe documentos para orientar o planejamento e a execução.
+
+## Correção da v0.3.4
+
+- **Parar no Windows:** o `stop` podia abrir um menu de clique direito no programa embaixo do ponteiro. Agora só solta o botão direito se ele estiver pressionado. A correção está no `.exe` desde a v0.3.4 e no worker em PowerShell. **O `.exe` da v0.3.3 tem esse problema:** se você usa esse arquivo, troque pelo novo.
 - **App com Antigravity:** o app mostrava 0 passos e ficava sem auditoria quando o `agy` já tinha um MCP `echoflow`. Nos perfis `eco` e `balanced`, a captura ao vivo não aparecia, e o prompt impedia o agente de abrir as capturas salvas pelo `agy`. Os três problemas foram corrigidos durante um [teste real no Power BI](docs/evidence/powerbi-neon-app-windows/README.md): 8 de 8 etapas concluídas em 11 execuções, com as 3 falhas mantidas.
 - **Registro de auditoria:** usar a mesma pasta em várias sessões, mesmo ao mesmo tempo, não apaga mais as capturas. `npm run harness:config -- --desktop` já inclui `ECHOFLOW_AUDIT_DIR`.
 - **Tempo e tokens (opcional):** `npm run audit:report` mostra para onde foi o tempo de uma execução gravada, `harness:config` aceita `--profile`, e há um [guia](docs/desempenho.md). O funcionamento padrão e as métricas publicadas não mudam.
