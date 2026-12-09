@@ -5,7 +5,7 @@
 
 - **Página pública (HTTPS, com simulação interativa):** https://giuliagranado.github.io/EchoFlow/
 - **Repositório:** https://github.com/giuliagranado/EchoFlow
-- **Release Windows nativa (worker Rust `v0.4.2`):** https://github.com/giuliagranado/EchoFlow/releases/tag/v0.4.2
+- **Release Windows nativa (worker Rust `v0.4.3`):** https://github.com/giuliagranado/EchoFlow/releases/tag/v0.4.3
 
 ---
 
@@ -65,14 +65,14 @@ Pré-requisitos: **Node.js 20+** e **Git**. Na raiz do projeto:
 git clone https://github.com/giuliagranado/EchoFlow.git
 cd EchoFlow
 npm ci                     # no PowerShell Windows, use npm.cmd ci
-npm run build:win-worker   # opcional, só Windows (requer Rust); ou baixe o .exe da Release v0.4.2
+npm run build:win-worker   # opcional, só Windows (requer Rust); ou baixe o .exe da Release v0.4.3
 npm test                   # roda 142 testes unitários e de protocolo MCP (alguns são pulados conforme o sistema)
 npm run diagnose           # testa o handshake MCP real (diagnostics)
 npx playwright install chromium
 npm run test:browser       # valida 14 testes E2E em navegador isolado
 ```
 
-> **Dica Windows sem compilar Rust:** baixe `echoflow-win-worker-windows-x64.exe` da [Release v0.4.2](https://github.com/giuliagranado/EchoFlow/releases/tag/v0.4.2) e salve como `dist/echoflow-win-worker.exe` (usado automaticamente, 1,2–25× mais rápido que PowerShell). Sem ele, o fallback `scripts/desktop/windows.ps1` funciona automaticamente.
+> **Dica Windows sem compilar Rust:** baixe `echoflow-win-worker-windows-x64.exe` da [Release v0.4.3](https://github.com/giuliagranado/EchoFlow/releases/tag/v0.4.3) e salve como `dist/echoflow-win-worker.exe` (usado automaticamente, 1,2–25× mais rápido que PowerShell). Sem ele, o fallback `scripts/desktop/windows.ps1` funciona automaticamente.
 
 Para executar o servidor MCP manualmente (`stdio`, aguarda mensagens em `stdin`):
 
@@ -101,7 +101,7 @@ Para integrar a um cliente MCP (**Codex**, **Antigravity** ou **Claude Code**), 
 
 No Windows, use por exemplo `C:/projetos/EchoFlow/dist/index.js`. Se `node` não estiver no `PATH` do harness, informe o caminho absoluto do executável. Sem `ECHOFLOW_DESKTOP=1`, apenas a ferramenta somente leitura `diagnostics` fica ativa. Sem `ECHOFLOW_AUDIT_DIR`, o servidor não grava o registro. A pasta guarda capturas da tela e o texto digitado: confira tudo antes de compartilhar ([SECURITY.md](SECURITY.md)).
 
-## Novidades da v0.4.2
+## Novidades da v0.4.3
 
 - **Gravação de tarefas:** o REC transforma demonstrações em tarefas adaptativas e exclui os controles do próprio EchoFlow dos passos aprendidos.
 - **Arquivos de referência:** anexe documentos para orientar o planejamento e a execução.

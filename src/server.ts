@@ -4,14 +4,14 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { platform, arch } from 'node:os';
 
 export function createServer(): McpServer {
-  const server = new McpServer({ name: 'echoflow', version: '0.4.2' });
+  const server = new McpServer({ name: 'echoflow', version: '0.4.3' });
   server.registerTool('diagnostics', {
     description: 'Report EchoFlow runtime and implemented capabilities. Does not control the desktop.',
     inputSchema: {},
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   }, async () => {
     const report = {
-      server: 'echoflow', version: '0.4.2', platform: platform(), architecture: arch(),
+      server: 'echoflow', version: '0.4.3', platform: platform(), architecture: arch(),
       node: process.version, transport: 'stdio',
       desktopControl: {
         implemented: (process.platform === 'linux' || process.platform === 'win32') && process.env.ECHOFLOW_DESKTOP === '1',
