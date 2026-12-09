@@ -207,6 +207,8 @@ test('EchoFlow app UI smoke test (headless Chromium): loads, transit-map dark th
 
     await page.goto(app.url, { waitUntil: 'networkidle' });
 
+    await page.waitForFunction(() => getComputedStyle(document.querySelector("#desklens")).opacity === "1");
+
     // Theme checks: dark ink ground (#0b0d11), hairline panels (#11141a), DeskLens active without overlapping nav
     const theme = await page.evaluate(() => {
       const bodyStyle = getComputedStyle(document.body);
