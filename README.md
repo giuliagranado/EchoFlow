@@ -4,8 +4,9 @@
 **Automação de desktop híbrida, local e auditável sob controle humano** para **Windows** e **Ubuntu Wayland**, conectando agentes de IA (**Antigravity**, **Claude Code** e **Codex**) a qualquer software via **MCP (Model Context Protocol)**.
 
 - **Página pública (HTTPS, com simulação interativa):** https://giuliagranado.github.io/EchoFlow/
+- **Instalador Windows (`.exe`, com Node.js + worker Rust embutidos):** https://github.com/giuliagranado/EchoFlow/releases/download/v0.4.3/EchoFlow-Setup-0.4.3.exe
 - **Repositório:** https://github.com/giuliagranado/EchoFlow
-- **Release Windows nativa (worker Rust `v0.4.3`):** https://github.com/giuliagranado/EchoFlow/releases/tag/v0.4.3
+- **Release `v0.4.3` (worker Rust + instalador Windows):** https://github.com/giuliagranado/EchoFlow/releases/tag/v0.4.3
 
 ---
 
@@ -58,6 +59,14 @@ Os cenários abaixo têm resultados registrados no repositório. As **69 execuç
 - **Memória do projeto no GitHub:** [AGENTS.md](AGENTS.md) e [docs/projeto/README.md](docs/projeto/README.md) (Issues `#10`–`#27`, Milestones 1–4 e [GitHub Project](https://github.com/users/GustavoGeminiano/projects/1))
 
 ## Como instalar e executar (Ubuntu e Windows)
+
+### Opção rápida no Windows (Instalador `.exe`)
+
+Baixe e execute **[EchoFlow-Setup-0.4.3.exe](https://github.com/giuliagranado/EchoFlow/releases/download/v0.4.3/EchoFlow-Setup-0.4.3.exe)** (`41,6 MB`, SHA-256 `a271e0b3b3f6d15a4fd7a98a3f8623cfd038dc06a25c1165fa14dd6b878e7bad`):
+- Já inclui `Node.js`, dependências de produção, o worker nativo Rust (`v0.4.3`), atalho no Menu Iniciar e desinstalador (`Uninstall.exe`).
+- Instala em `%LOCALAPPDATA%\Programs\EchoFlow` sem precisar de permissão de administrador nem instalar Node.js antes.
+
+### Instalação manual pelo código-fonte (Ubuntu e Windows)
 
 Pré-requisitos: **Node.js 20+** e **Git**. Na raiz do projeto:
 
